@@ -1,3 +1,4 @@
+import base64
 import csv
 import html
 import json
@@ -45,6 +46,11 @@ ACTIVE_TOP_SITES_FILE = os.path.join(DATA_DIR, "active_top_sites.json")
 EXCEL_TRACKER_FILE = os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx")
 ASSETLINKS_FILE = os.path.join(DATA_DIR, "assetlinks.json")
 ICON_FILE = os.path.join(APP_DIR, "icon-512.png")
+
+APP_CATCHPHRASE = (
+    "Tired of job searching? Try this app. "
+    "A quick, effortless way to apply, auto-fill, check, and track—all in one app."
+)
 
 
 def load_local_env(env_path: str) -> None:
@@ -222,7 +228,11 @@ def save_user_config(cfg: dict) -> dict:
     cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
     resumes_dir = (cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
     cfg["resumes_dir"] = resumes_dir
-    os.makedirs(resumes_dir, exist_ok=True)
+    try:
+        os.makedirs(resumes_dir, exist_ok=True)
+    except Exception:
+        cfg["resumes_dir"] = DEFAULT_RESUMES_DIR
+        os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     clean_cfg = {k: cfg.get(k, DEFAULT_USER_CONFIG[k]) for k in DEFAULT_USER_CONFIG}
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(clean_cfg, f, indent=2)
@@ -401,20 +411,26 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    os.makedirs(resumes_dir, exist_ok=True)
-    try:
-        return sorted(
-            f for f in os.listdir(resumes_dir)
-            if os.path.isfile(os.path.join(resumes_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
-        )
-    except Exception:
-        return []
+    found = set()
+    for folder in {resumes_dir, DEFAULT_RESUMES_DIR}:
+        if not folder:
+            continue
+        try:
+            os.makedirs(folder, exist_ok=True)
+            for f in os.listdir(folder):
+                if os.path.isfile(os.path.join(folder, f)) and f.lower().endswith((".pdf", ".doc", ".docx")):
+                    found.add(f)
+        except Exception:
+            pass
+    return sorted(found)
 
 
 def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
     if not resume_file:
         return ""
     for folder in (resumes_dir, DEFAULT_RESUMES_DIR, DATA_DIR):
+        if not folder:
+            continue
         candidate = os.path.join(folder, resume_file)
         if os.path.exists(candidate):
             return candidate
@@ -484,7 +500,7 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
                 j.get("location", ""),
                 j.get("regionLabel", ""),
                 j.get("score", 0),
-                res_name or "No resume in folder",
+                res_name or "Upload resume in UI",
                 "Yes" if j.get("previouslyFiledSite") else "No",
                 bulleted_jd,
                 jd_url,
@@ -862,7 +878,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict, source_override: str =
             "title": f"Matched Role ({page_title[:45]})",
             "company": company_guess,
             "location": user_cfg.get("full_location") or "India / Remote",
-            "description": "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.",
+            "description": APP_CATCHPHRASE,
             "url": target_url,
             "source": f"Added Site ({domain})",
         }, user_cfg, is_custom=True, custom_source_url=target_url)
@@ -991,6 +1007,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
   <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <title>JobHunter AI App (PC & Mobile)</title>
   <style>
     :root {
@@ -1012,6 +1030,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .container { max-width: 1200px; margin: 0 auto; }
 
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .brand-row { display: flex; align-items: center; gap: 10px; }
+    .brand-logo { width: 42px; height: 42px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
     header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; }
     header p { font-size: 0.82rem; color: var(--text-muted); }
     .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
@@ -1042,6 +1062,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-green { background: var(--applied-green); color: #fff; }
     .btn-dark { background: #0f172a; color: #fff; }
     .btn-amber { background: var(--amber-btn); color: #fff; }
+    .btn-teal { background: var(--teal-resume); color: #fff; }
     .btn-outline { background: #fff; color: var(--text-main); border: 1px solid #cbd5e1; }
     .btn-outline:hover { background: #f8fafc; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
@@ -1104,9 +1125,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <body>
 <div class="container">
   <header>
-    <div>
-      <h1>JobHunter AI</h1>
-      <p><strong>Tired of job searching? Try this app.</strong> A quick, effortless way to apply, auto-fill, check, and track—all in one app.</p>
+    <div class="brand-row">
+      <img src="/icon-192.png" alt="JobHunter AI Logo" class="brand-logo" />
+      <div>
+        <h1>JobHunter AI</h1>
+        <p><strong>Tired of job searching? Try this app.</strong> A quick, effortless way to apply, auto-fill, check, and track—all in one app.</p>
+      </div>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
   </header>
@@ -1141,9 +1165,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="field-wrap">
-      <label>Resumes Folder Path</label>
+      <label>Resumes Folder Path &amp; Direct Upload (PC &amp; Mobile)</label>
       <div class="input-group" style="margin-bottom:0;">
         <input type="text" id="cfgResumesDir" placeholder="Path to your resumes folder" />
+        <input type="file" id="resumeUploadInput" accept=".pdf,.doc,.docx" multiple style="display:none;" />
+        <button type="button" class="btn btn-teal" id="uploadResumeBtn">&#128228; Upload Resume</button>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.78rem;text-transform:none;cursor:pointer;padding:0 6px;">
           <input type="checkbox" id="cfgRemoteOnly" /> Remote Only
         </label>
@@ -1173,7 +1199,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="btn-row">
         <button class="btn btn-dark" id="fetchBoardsBtn">Search Selected Portals</button>
         <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
-        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker</button>
+        <a class="btn btn-amber" id="openExcelBtn" href="/api/download-excel">Download Excel Tracker</a>
       </div>
     </section>
 
@@ -1311,7 +1337,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     const resList = state.available_resumes || [];
     document.getElementById("detectedResumesText").textContent = resList.length
       ? resList.join(", ")
-      : "No PDF/DOCX files found yet — add resumes to the folder above and click Save.";
+      : "No PDF/DOCX files found yet — click Upload Resume or add files to the folder above.";
 
     document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
 
@@ -1356,7 +1382,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const autoFillPromptBtn = j.previouslyFiledSite ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>` : "";
       const resumeBtnHtml = j.resumeFile
         ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume">&#128196; Open Resume:<br>${esc(j.resumeFile)}</a>`
-        : `<span class="btn-resume missing">&#9888;&#65039; Add PDF to Resumes Folder</span>`;
+        : `<span class="btn-resume missing">&#9888;&#65039; Upload Resume Above</span>`;
 
       return `
         <tr class="${j.applied ? "row-applied" : ""}">
@@ -1391,6 +1417,34 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     }).join("");
   }
 
+  document.getElementById("uploadResumeBtn").addEventListener("click", () => {
+    document.getElementById("resumeUploadInput").click();
+  });
+
+  document.getElementById("resumeUploadInput").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let uploaded = 0;
+    for (const file of files) {
+      const b64 = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+        reader.readAsDataURL(file);
+      });
+      if (!b64) continue;
+      const res = await fetch("/api/upload-resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, data_b64: b64 })
+      });
+      const out = await res.json();
+      if (out.ok) uploaded++;
+    }
+    e.target.value = "";
+    await fetchState();
+    showToast(`Uploaded ${uploaded} resume(s)!`);
+  });
+
   document.getElementById("topSitesGrid").addEventListener("click", async (e) => {
     const card = e.target.closest("[data-toggle-top]");
     if (!card) return;
@@ -1422,7 +1476,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     if (data.ok) {
       configHydrated = false;
       await fetchState();
-      showToast(`Saved! Found ${data.resume_count} resume(s) in folder.`);
+      showToast(`Saved! Found ${data.resume_count} resume(s).`);
     }
   });
 
@@ -1519,9 +1573,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     await fetch("/api/sync-excel", { method: "POST" });
     showToast("applied_jobs_tracker.xlsx updated!");
   });
-  document.getElementById("openExcelBtn").addEventListener("click", async () => {
-    await fetch("/api/open-excel", { method: "POST" });
-  });
   document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
     document.getElementById("modalTitle").textContent = "Saved Auto-Fill Sites";
     document.getElementById("modalBody").textContent = JSON.stringify(state.filed_sites || {}, null, 2);
@@ -1549,6 +1600,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 # 8. HTTP SERVER, PWA MANIFEST & LAN MOBILE ACCESS
 # ==========================================
 
+_PNG_CACHE: dict[tuple[int, int], bytes] = {}
+
+
 def get_lan_ip() -> str:
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1568,22 +1622,34 @@ def purge_applied_jobs_from_active_list() -> int:
 
 
 class JobHunterAppHandler(BaseHTTPRequestHandler):
-    def _send_json(self, payload: dict | list, status: int = 200):
+    def _send_json(self, payload: dict | list, status: int = 200, no_cache: bool = False):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if no_cache:
+            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     @staticmethod
     def _make_png_bytes(width: int, height: int) -> bytes:
+        cached = _PNG_CACHE.get((width, height))
+        if cached is not None:
+            return cached
+
         def _png_chunk(tag: bytes, data: bytes) -> bytes:
             return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
         cx, cy = width / 2.0, height / 2.0
         box_hw, box_hh = width * 0.44, height * 0.44
         cr = min(width, height) * 0.14
-        glyphs = {"J": ["00111","00010","00010","00010","10010","10010","01100"], "H": ["10001","10001","10001","11111","10001","10001","10001"]}
+        glyphs = {
+            "J": ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
+            "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+        }
         sc = max(2, int(min(width, height) * 0.042))
         gw, gh, gap = 5 * sc, 7 * sc, int(sc * 1.4)
         tw = gw * 2 + gap
@@ -1595,7 +1661,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             for x in range(width):
                 dx = abs(x - cx)
                 qx, qy = dx - (box_hw - cr), dy - (box_hh - cr)
-                dist = (max(qx, 0.0)**2 + max(qy, 0.0)**2)**0.5 + min(max(qx, qy), 0.0) - cr
+                dist = (max(qx, 0.0) ** 2 + max(qy, 0.0) ** 2) ** 0.5 + min(max(qx, qy), 0.0) - cr
                 if dist > 0:
                     r, g, b = 244, 246, 249
                 elif dist > -min(width, height) * 0.02:
@@ -1612,7 +1678,9 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                             r, g, b = 255, 255, 255
                 rows.extend((r, g, b))
         ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
-        return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _png_chunk(b"IEND", b"")
+        png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + _png_chunk(b"IEND", b"")
+        _PNG_CACHE[(width, height)] = png
+        return png
 
     def do_GET(self):
         if self.path == "/" or self.path.startswith("/?"):
@@ -1620,60 +1688,66 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             page = DASHBOARD_HTML.replace("__MOBILE_URL__", mobile_url).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
             self.send_header("Content-Length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
 
         elif self.path == "/sw.js":
             sw_code = (
-                "const CACHE_NAME = 'jobhunter-ai-v2';\n"
+                "const CACHE_NAME = 'jobhunter-ai-v3';\n"
                 "self.addEventListener('install', (e) => self.skipWaiting());\n"
                 "self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));\n"
                 "self.addEventListener('fetch', (e) => { if (e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); });\n"
             ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
             self.send_header("Service-Worker-Allowed", "/")
             self.send_header("Content-Length", str(len(sw_code)))
             self.end_headers()
             self.wfile.write(sw_code)
 
         elif self.path == "/manifest.json":
-            self._send_json({
-                "id": "/",
-                "name": "JobHunter AI",
-                "short_name": "JobHunter AI",
-                "description": "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.",
-                "start_url": "/",
-                "scope": "/",
-                "display": "standalone",
-                "orientation": "any",
-                "background_color": "#f4f6f9",
-                "theme_color": "#0f172a",
-                "icons": [
-                    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-                    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-                ],
-                "screenshots": [
-                    {"src": "/screenshot-wide.png", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "JobHunter AI Desktop Dashboard"},
-                    {"src": "/screenshot-narrow.png", "sizes": "540x720", "type": "image/png", "form_factor": "narrow", "label": "JobHunter AI Mobile View"},
-                ],
-            })
+            self._send_json(
+                {
+                    "id": "/",
+                    "name": "JobHunter AI",
+                    "short_name": "JobHunter AI",
+                    "description": APP_CATCHPHRASE,
+                    "start_url": "/",
+                    "scope": "/",
+                    "display": "standalone",
+                    "orientation": "any",
+                    "background_color": "#f4f6f9",
+                    "theme_color": "#0f172a",
+                    "icons": [
+                        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                    ],
+                    "screenshots": [
+                        {"src": "/screenshot-wide.png", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "JobHunter AI Desktop Dashboard"},
+                        {"src": "/screenshot-narrow.png", "sizes": "540x720", "type": "image/png", "form_factor": "narrow", "label": "JobHunter AI Mobile View"},
+                    ],
+                },
+                no_cache=True,
+            )
 
         elif self.path in ("/icon-512.png", "/icon-192.png"):
-          size = 192 if "192" in self.path else 512
-          root_png = os.path.join(APP_DIR, f"icon-{size}.png")
-          if os.path.exists(root_png):
-            icon_bytes = open(root_png, "rb").read()
-          elif os.path.exists(ICON_FILE) and size == 512:
-            icon_bytes = open(ICON_FILE, "rb").read()
-          else:
-            icon_bytes = self._make_png_bytes(size, size)
-          self.send_response(200)
-          self.send_header("Content-Type", "image/png")
-          self.send_header("Content-Length", str(len(icon_bytes)))
-          self.end_headers()
-          self.wfile.write(icon_bytes)
+            size = 192 if "192" in self.path else 512
+            root_png = os.path.join(APP_DIR, f"icon-{size}.png")
+            if os.path.exists(root_png):
+                icon_bytes = open(root_png, "rb").read()
+            elif os.path.exists(ICON_FILE) and size == 512:
+                icon_bytes = open(ICON_FILE, "rb").read()
+            else:
+                icon_bytes = self._make_png_bytes(size, size)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(icon_bytes)))
+            self.end_headers()
+            self.wfile.write(icon_bytes)
 
         elif self.path == "/screenshot-wide.png":
             img = self._make_png_bytes(1280, 720)
@@ -1715,7 +1789,27 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
         elif self.path == "/api/state":
             with STATE_LOCK:
-                self._send_json(APP_STATE)
+                self._send_json(APP_STATE, no_cache=True)
+
+        elif self.path == "/api/download-excel":
+            with STATE_LOCK:
+                path = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+            if os.path.exists(path):
+                data = open(path, "rb").read()
+                fname = os.path.basename(path)
+                ctype = (
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    if fname.endswith(".xlsx")
+                    else "text/csv; charset=utf-8"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_error(404, "Tracker not generated yet")
 
         elif self.path.startswith("/resume/"):
             safe_name = os.path.basename(urllib.parse.unquote(self.path[len("/resume/"):]))
@@ -1752,6 +1846,26 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                         s["enabled"] = not s.get("enabled", True)
                 save_active_top_sites(APP_STATE["top_sites"])
             self._send_json({"ok": True})
+
+        elif self.path == "/api/upload-resume":
+            fname = os.path.basename((data.get("filename") or "").strip())
+            b64 = (data.get("data_b64") or "").strip()
+            if not fname or not b64 or not fname.lower().endswith((".pdf", ".doc", ".docx")):
+                self._send_json({"error": "Invalid resume file"}, status=400)
+                return
+            try:
+                raw_bytes = base64.b64decode(b64)
+                with STATE_LOCK:
+                    target_dir = USER_CONFIG_INTERNAL.get("resumes_dir") or DEFAULT_RESUMES_DIR
+                    os.makedirs(target_dir, exist_ok=True)
+                    with open(os.path.join(target_dir, fname), "wb") as f:
+                        f.write(raw_bytes)
+                    refresh_job_resumes_and_notes_locked()
+                    update_excel_tracker(APP_STATE["jobs"], target_dir)
+                add_log(f"Uploaded resume: {fname}")
+                self._send_json({"ok": True})
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=400)
 
         elif self.path == "/api/save-config":
             with STATE_LOCK:
@@ -1847,6 +1961,10 @@ def main():
     APP_STATE["filed_sites"] = load_filed_sites()
     APP_STATE["custom_sites"] = load_saved_custom_sites()
     previously_applied = load_applied_history()
+
+    # Pre-warm PNG cache at startup so PWABuilder icon/screenshot requests return in <1ms
+    for w, h in ((192, 192), (512, 512), (1280, 720), (540, 720)):
+        JobHunterAppHandler._make_png_bytes(w, h)
 
     add_log("JobHunter AI App ready with Top 10 Job Portals + Custom Site Scraper.")
 
