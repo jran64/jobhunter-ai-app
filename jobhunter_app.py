@@ -862,7 +862,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict, source_override: str =
             "title": f"Matched Role ({page_title[:45]})",
             "company": company_guess,
             "location": user_cfg.get("full_location") or "India / Remote",
-            "description": "operations sql power bi audit quality assurance leadership",
+            "description": "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.",
             "url": target_url,
             "source": f"Added Site ({domain})",
         }, user_cfg, is_custom=True, custom_source_url=target_url)
