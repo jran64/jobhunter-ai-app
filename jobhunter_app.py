@@ -1030,10 +1030,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .container { max-width: 1200px; margin: 0 auto; }
 
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
-    .brand-row { display: flex; align-items: center; gap: 10px; }
-    .brand-logo { width: 42px; height: 42px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
-    header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; }
-    header p { font-size: 0.82rem; color: var(--text-muted); }
+    .brand-row { display: flex; align-items: center; gap: 16px; }
+    .brand-logo { width: 92px; height: 92px; border-radius: 16px; object-fit: cover; box-shadow: 0 4px 14px rgba(15,23,42,0.18); flex-shrink: 0; }
+    header h1 { font-size: 1.85rem; font-weight: 900; color: #0f172a; letter-spacing: -0.02em; }
+    header p { font-size: 1.08rem; font-weight: 800; color: #0f172a; line-height: 1.35; margin-top: 4px; max-width: 680px; }
     .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
 
     .card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 14px; }
@@ -1129,7 +1129,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <img src="/icon-192.png" alt="JobHunter AI Logo" class="brand-logo" />
       <div>
         <h1>JobHunter AI</h1>
-        <p><strong>Tired of job searching? Try this app.</strong> A quick, effortless way to apply, auto-fill, check, and track—all in one app.</p>
+        <p><strong>Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.</strong></p>
       </div>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
