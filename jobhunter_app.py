@@ -1106,7 +1106,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <header>
     <div>
       <h1>JobHunter AI</h1>
-      <p>Smart job discovery, auto-matched resumes, 1-click form fill, and application tracking.</p>
+      <p><strong>Tired of job searching? Try this app.</strong> A quick, effortless way to apply, auto-fill, check, and track—all in one app.</p>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
   </header>
