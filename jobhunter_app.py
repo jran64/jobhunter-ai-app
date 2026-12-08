@@ -2154,6 +2154,25 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    @staticmethod
+    def _make_png_bytes(width: int, height: int) -> bytes:
+        def _png_chunk(tag: bytes, data: bytes) -> bytes:
+            return (
+                struct.pack("!I", len(data))
+                + tag
+                + data
+                + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            )
+
+        raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * width) for _ in range(height))
+        ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
+            + _png_chunk(b"IEND", b"")
+        )
+
     def do_GET(self):
         if self.path == "/" or self.path.startswith("/?"):
             mobile_url = f"http://{get_lan_ip()}:{self.server.server_port}"
@@ -2164,13 +2183,39 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
 
+        elif self.path == "/sw.js":
+            sw_code = (
+                "const CACHE_NAME = 'jobhunter-ai-v1';\n"
+                "self.addEventListener('install', (event) => {\n"
+                "  self.skipWaiting();\n"
+                "});\n"
+                "self.addEventListener('activate', (event) => {\n"
+                "  event.waitUntil(clients.claim());\n"
+                "});\n"
+                "self.addEventListener('fetch', (event) => {\n"
+                "  if (event.request.method !== 'GET') return;\n"
+                "  event.respondWith(\n"
+                "    fetch(event.request).catch(() => caches.match(event.request))\n"
+                "  );\n"
+                "});\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Service-Worker-Allowed", "/")
+            self.send_header("Content-Length", str(len(sw_code)))
+            self.end_headers()
+            self.wfile.write(sw_code)
+
         elif self.path == "/manifest.json":
             self._send_json({
+                "id": "/",
                 "name": "JobHunter AI App",
                 "short_name": "JobHunter AI",
                 "description": "AI-powered remote job matcher, resume selector, and application tracker.",
                 "start_url": "/",
+                "scope": "/",
                 "display": "standalone",
+                "orientation": "any",
                 "background_color": "#f4f6f9",
                 "theme_color": "#0f172a",
                 "icons": [
@@ -2187,6 +2232,22 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                         "purpose": "any",
                     },
                 ],
+                "screenshots": [
+                    {
+                        "src": "/screenshot-wide.png",
+                        "sizes": "1280x720",
+                        "type": "image/png",
+                        "form_factor": "wide",
+                        "label": "JobHunter AI Desktop Dashboard",
+                    },
+                    {
+                        "src": "/screenshot-narrow.png",
+                        "sizes": "540x720",
+                        "type": "image/png",
+                        "form_factor": "narrow",
+                        "label": "JobHunter AI Mobile View",
+                    },
+                ],
             })
 
         elif self.path in ("/icon-512.png", "/icon-192.png"):
@@ -2195,21 +2256,40 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 with open(ICON_FILE, "rb") as f:
                     icon_bytes = f.read()
             else:
-                def _png_chunk(tag: bytes, data: bytes) -> bytes:
-                    return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-                raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * size) for _ in range(size))
-                ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
-                icon_bytes = (
-                    b"\x89PNG\r\n\x1a\n"
-                    + _png_chunk(b"IHDR", ihdr)
-                    + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
-                    + _png_chunk(b"IEND", b"")
-                )
+                icon_bytes = self._make_png_bytes(size, size)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(icon_bytes)))
             self.end_headers()
             self.wfile.write(icon_bytes)
+
+        elif self.path == "/screenshot-wide.png":
+            img_bytes = self._make_png_bytes(1280, 720)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(img_bytes)))
+            self.end_headers()
+            self.wfile.write(img_bytes)
+
+        elif self.path == "/screenshot-narrow.png":
+            img_bytes = self._make_png_bytes(540, 720)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(img_bytes)))
+            self.end_headers()
+            self.wfile.write(img_bytes)
+
+        elif self.path == "/.well-known/assetlinks.json":
+            if os.path.exists(ASSETLINKS_FILE):
+                with open(ASSETLINKS_FILE, "rb") as f:
+                    asset_bytes = f.read()
+            else:
+                asset_bytes = b"[]"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(asset_bytes)))
+            self.end_headers()
+            self.wfile.write(asset_bytes)
 
         elif self.path == "/privacy":
             policy_html = (
