@@ -1,3 +1,4 @@
+
 import csv
 import email
 import html
@@ -80,25 +81,105 @@ DEFAULT_USER_CONFIG = {
     "email": "",
     "phone": "",
     "linkedin": "",
-    "full_location": "",
+    "target_role": "Data Analyst Operations",
+    "full_location": "India",
     "preferred_regions": "",
     "remote_only": False,
     "resumes_dir": DEFAULT_RESUMES_DIR,
     "gmail_app_password": "",
 }
 
-# Top 10 Curated Job Sites (Clients can toggle any on/off or add more)
 TOP_10_JOB_SITES = [
-    {"id": "greenhouse", "name": "Greenhouse ATS", "url": "https://boards.greenhouse.io", "enabled": True},
-    {"id": "lever", "name": "Lever ATS", "url": "https://jobs.lever.co", "enabled": True},
-    {"id": "ashby", "name": "Ashby HQ", "url": "https://jobs.ashbyhq.com", "enabled": True},
-    {"id": "workday", "name": "Workday Careers", "url": "https://myworkdayjobs.com", "enabled": True},
-    {"id": "remotive", "name": "Remotive", "url": "https://remotive.com", "enabled": True},
-    {"id": "remoteok", "name": "RemoteOK", "url": "https://remoteok.com", "enabled": True},
-    {"id": "himalayas", "name": "Himalayas", "url": "https://himalayas.app", "enabled": True},
-    {"id": "jobicy", "name": "Jobicy", "url": "https://jobicy.com", "enabled": True},
-    {"id": "arbeitnow", "name": "Arbeitnow", "url": "https://www.arbeitnow.com", "enabled": True},
-    {"id": "workingnomads", "name": "WorkingNomads", "url": "https://www.workingnomads.com", "enabled": True},
+    {
+        "id": "naukri",
+        "name": "1. Naukri",
+        "tag": "Broad • India",
+        "desc": "One of the largest job portals in India across industries and experience levels.",
+        "url": "https://www.naukri.com",
+        "search_tpl": "https://www.naukri.com/{role_slug}-jobs-in-{loc_slug}",
+        "enabled": True,
+    },
+    {
+        "id": "linkedin",
+        "name": "2. LinkedIn",
+        "tag": "Broad • Global",
+        "desc": "Best for networking, finding referrals, and applying to corporate and global roles.",
+        "url": "https://www.linkedin.com/jobs",
+        "search_tpl": "https://www.linkedin.com/jobs/search/?keywords={role_q}&location={loc_q}",
+        "enabled": True,
+    },
+    {
+        "id": "indeed",
+        "name": "3. Indeed",
+        "tag": "Broad • Local & Global",
+        "desc": "A broad job aggregator with high listing volume across local and international roles.",
+        "url": "https://in.indeed.com",
+        "search_tpl": "https://in.indeed.com/jobs?q={role_q}&l={loc_q}",
+        "enabled": True,
+    },
+    {
+        "id": "foundit",
+        "name": "4. Foundit (Monster)",
+        "tag": "Broad • India & Global",
+        "desc": "A long-running general job board covering Indian and international listings.",
+        "url": "https://www.foundit.in",
+        "search_tpl": "https://www.foundit.in/srp/results?query={role_q}&locations={loc_q}",
+        "enabled": False,
+    },
+    {
+        "id": "wellfound",
+        "name": "5. Wellfound",
+        "tag": "Niche • Startups",
+        "desc": "A top platform for startup jobs, equity roles, and direct founder outreach.",
+        "url": "https://wellfound.com/jobs",
+        "search_tpl": "https://wellfound.com/role/{role_slug}",
+        "enabled": True,
+    },
+    {
+        "id": "instahyre",
+        "name": "6. Instahyre",
+        "tag": "Niche • Tech & Corporate",
+        "desc": "Popular in India for curated tech and corporate roles where companies reach out to matching profiles.",
+        "url": "https://www.instahyre.com",
+        "search_tpl": "https://www.instahyre.com/search-jobs/?designation={role_q}&location={loc_q}",
+        "enabled": False,
+    },
+    {
+        "id": "internshala",
+        "name": "7. Internshala",
+        "tag": "Niche • Internships & Freshers",
+        "desc": "A go-to board in India for internships and fresher jobs with transparent pay details.",
+        "url": "https://internshala.com",
+        "search_tpl": "https://internshala.com/jobs/{role_slug}-jobs/",
+        "enabled": False,
+    },
+    {
+        "id": "glassdoor",
+        "name": "8. Glassdoor",
+        "tag": "Broad • Reviews & Salaries",
+        "desc": "Useful for pairing job listings with company reviews and salary insights.",
+        "url": "https://www.glassdoor.co.in/Job/index.htm",
+        "search_tpl": "https://www.glassdoor.co.in/Job/jobs.htm?sc.keyword={role_q}",
+        "enabled": False,
+    },
+    {
+        "id": "weworkremotely",
+        "name": "9. We Work Remotely",
+        "tag": "Niche • Remote",
+        "desc": "Focused on remote work across tech, marketing, and operations.",
+        "url": "https://weworkremotely.com",
+        "search_tpl": "https://weworkremotely.com/remote-jobs/search?term={role_q}",
+        "enabled": True,
+    },
+    {
+        "id": "cutshort_iimjobs",
+        "name": "10. Cutshort / IIMJobs",
+        "tag": "Niche • India Tech & Mgmt",
+        "desc": "Cutshort for startup/tech invites and IIMJobs for business, finance, and management roles.",
+        "url": "https://cutshort.io",
+        "search_tpl": "https://cutshort.io/jobs/{role_slug}-jobs",
+        "enabled": False,
+    },
 ]
 
 
@@ -108,7 +189,7 @@ def load_active_top_sites() -> list[dict]:
         try:
             with open(ACTIVE_TOP_SITES_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, list) and data:
+                if isinstance(data, list) and len(data) == len(TOP_10_JOB_SITES):
                     return data
         except Exception:
             pass
@@ -157,7 +238,7 @@ HEADERS = {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     ),
-    "Accept": "application/json, text/plain, application/xml, text/xml, */*",
+    "Accept": "application/json, text/plain, application/xml, text/xml, text/html, */*",
 }
 
 # ==========================================
@@ -166,7 +247,7 @@ HEADERS = {
 
 MIN_COMPOSITE_SCORE = 75.0
 MIN_MUST_HAVE_SKILLS = 1
-MIN_TOTAL_SKILLS = 3
+MIN_TOTAL_SKILLS = 2
 
 GLOBAL_REMOTE_TERMS = [
     "anywhere", "global", "worldwide", "work from anywhere", "international", "remote",
@@ -203,39 +284,6 @@ SENIORITY_KEYWORDS = [
     "process improvement", "delivery", "strategy", "stakeholder management",
 ]
 
-GREENHOUSE_BOARDS = {
-    "Cloudflare": "cloudflare",
-    "DigitalOcean": "digitalocean",
-    "DuckDuckGo": "duckduckgo",
-    "Faire": "faire",
-    "GitLab": "gitlab",
-    "Twilio": "twilio",
-    "Automattic": "automattic",
-    "Wikimedia Foundation": "wikimedia",
-}
-
-LEVER_BOARDS = {
-    "Workera": "workera",
-    "UserGems": "usergems",
-    "Welocalize": "weloglobal",
-    "Kraken": "kraken",
-    "Clipboard Health": "clipboardhealth",
-}
-
-ASHBY_BOARDS = {
-    "Zapier": "zapier",
-    "Deel": "deel",
-    "PostHog": "posthog",
-    "Supabase": "supabase",
-    "Metabase": "metabase",
-}
-
-WORKDAY_BOARDS = [
-    ("Cengage Group", "cengage.wd5.myworkdayjobs.com", "cengage", "CengageNorthAmericaCareers"),
-    ("McGraw Hill", "mheducation.wd5.myworkdayjobs.com", "mheducation", "MHE_Careers"),
-    ("DocuSign", "docusign.wd1.myworkdayjobs.com", "docusign", "DocuSignCareers"),
-]
-
 
 # ==========================================
 # 3. PERSISTENT STORAGE & HELPERS
@@ -251,14 +299,7 @@ def normalize_job_id(title: str, company: str, url: str = "") -> str:
 def extract_site_domain(url: str) -> str:
     try:
         parsed = urllib.parse.urlparse(url.strip().lower())
-        host = parsed.netloc.replace("www.", "")
-        if not host:
-            return ""
-        if any(ats in host for ats in ("greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com")):
-            parts = [p for p in parsed.path.split("/") if p]
-            if parts:
-                return f"{host}/{parts[0]}"
-        return host
+        return parsed.netloc.replace("www.", "")
     except Exception:
         return ""
 
@@ -536,7 +577,7 @@ def _register_company_lookup(company_map: dict, company: str, title: str, apply_
     if len(comp) >= 3:
         keys_to_add.append(comp.lower())
     if dom:
-        root_dom = dom.split("/")[-1] if "/" in dom else dom.split(".")[0]
+        root_dom = dom.split(".")[0]
         if len(root_dom) >= 3:
             keys_to_add.append(root_dom.lower())
     for k in keys_to_add:
@@ -598,7 +639,7 @@ def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
 
 
 # ==========================================
-# 5. TOP 10 JOB SITES FETCHERS
+# 5. TOP 10 JOB SITES FETCHERS & SEARCH BUILDERS
 # ==========================================
 
 def clean(text: str) -> str:
@@ -606,242 +647,85 @@ def clean(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
-def from_remotive() -> list[dict]:
-    jobs = []
-    for cat in ["data", "business", "project-management", "qa"]:
-        try:
-            r = requests.get(f"https://remotive.com/api/remote-jobs?category={cat}", headers=HEADERS, timeout=15)
-            r.raise_for_status()
-            for j in r.json().get("jobs", []):
-                jobs.append({
-                    "title": j.get("title", ""),
-                    "company": j.get("company_name", ""),
-                    "location": j.get("candidate_required_location", "Remote") or "Remote",
-                    "url": j.get("url", ""),
-                    "source": "Remotive",
-                    "description": clean(j.get("description", "")),
-                    "is_remote": True,
-                })
-        except Exception:
-            pass
-    return jobs
-
-
-def from_remoteok() -> list[dict]:
+def _parse_rss(url: str, source_name: str, is_remote: bool = False) -> list[dict]:
     jobs = []
     try:
-        r = requests.get("https://remoteok.com/api", headers=HEADERS, timeout=15)
+        r = requests.get(url, headers=HEADERS, timeout=14)
         r.raise_for_status()
-        for j in r.json()[1:]:
-            if isinstance(j, dict):
-                jobs.append({
-                    "title": j.get("position", ""),
-                    "company": j.get("company", ""),
-                    "location": j.get("location", "Remote") or "Remote",
-                    "url": j.get("url", ""),
-                    "source": "RemoteOK",
-                    "description": clean(j.get("description", "")),
-                    "is_remote": True,
-                })
-    except Exception:
-        pass
-    return jobs
-
-
-def from_jobicy() -> list[dict]:
-    jobs = []
-    for industry in ["data-science", "business", "management"]:
-        try:
-            r = requests.get(f"https://jobicy.com/api/v2/remote-jobs?count=50&industry={industry}", headers=HEADERS, timeout=15)
-            r.raise_for_status()
-            for j in r.json().get("jobs", []):
-                jobs.append({
-                    "title": j.get("jobTitle", ""),
-                    "company": j.get("companyName", ""),
-                    "location": j.get("jobGeo", "Remote") or "Remote",
-                    "url": j.get("url", ""),
-                    "source": "Jobicy",
-                    "description": clean(j.get("jobDescription", "")),
-                    "is_remote": True,
-                })
-        except Exception:
-            pass
-    return jobs
-
-
-def from_himalayas() -> list[dict]:
-    jobs = []
-    try:
-        r = requests.get("https://himalayas.app/jobs/api?limit=50", headers=HEADERS, timeout=15)
-        r.raise_for_status()
-        for j in r.json().get("jobs", []):
-            locs = j.get("locationRestrictions") or ["Remote"]
+        root = ET.fromstring(r.content)
+        for item in root.findall(".//item"):
+            raw_title = clean(item.findtext("title") or "")
+            link = (item.findtext("link") or "").strip()
+            desc = clean(item.findtext("description") or "")
+            company = source_name
+            title = raw_title
+            if ":" in raw_title and source_name == "We Work Remotely":
+                company, title = [p.strip() for p in raw_title.split(":", 1)]
             jobs.append({
-                "title": j.get("title", ""),
-                "company": j.get("companyName", ""),
-                "location": ", ".join(locs) if isinstance(locs, list) else str(locs),
-                "url": j.get("applicationLink") or j.get("guid", ""),
-                "source": "Himalayas",
-                "description": clean(j.get("description", "")),
-                "is_remote": True,
+                "title": title,
+                "company": company,
+                "location": "Remote" if is_remote else "India / Global",
+                "url": link,
+                "source": source_name,
+                "description": desc,
+                "is_remote": is_remote,
             })
     except Exception:
         pass
     return jobs
 
 
-def from_workingnomads() -> list[dict]:
-    jobs = []
+def fetch_weworkremotely(_cfg: dict) -> list[dict]:
+    feeds = [
+        "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+        "https://weworkremotely.com/categories/remote-management-and-finance-jobs.rss",
+        "https://weworkremotely.com/categories/remote-product-jobs.rss",
+    ]
+    results = []
+    for f in feeds:
+        results.extend(_parse_rss(f, "We Work Remotely", is_remote=True))
+    return results
+
+
+def fetch_indeed_rss(cfg: dict) -> list[dict]:
+    role = urllib.parse.quote(cfg.get("target_role") or "Data Analyst")
+    loc = urllib.parse.quote(cfg.get("full_location") or "India")
+    return _parse_rss(f"https://in.indeed.com/rss?q={role}&l={loc}", "Indeed", is_remote="remote" in loc.lower())
+
+
+def fetch_portal_search_card(site: dict, cfg: dict) -> list[dict]:
+    role = (cfg.get("target_role") or "Data Analyst Operations").strip()
+    loc = (cfg.get("full_location") or "India").strip()
+    role_slug = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "jobs"
+    loc_slug = re.sub(r"[^a-z0-9]+", "-", loc.lower()).strip("-") or "india"
+
+    search_url = site["search_tpl"].format(
+        role_q=urllib.parse.quote(role),
+        loc_q=urllib.parse.quote(loc),
+        role_slug=role_slug,
+        loc_slug=loc_slug,
+    )
+
+    # Attempt live page extraction first; always fall back to a ready-to-launch targeted portal search card
+    scraped = []
     try:
-        r = requests.get("https://www.workingnomads.com/api/exposed_jobs/", headers=HEADERS, timeout=15)
-        r.raise_for_status()
-        for j in r.json():
-            jobs.append({
-                "title": j.get("title", ""),
-                "company": j.get("company_name", ""),
-                "location": j.get("location", "Remote") or "Remote",
-                "url": j.get("url", ""),
-                "source": "WorkingNomads",
-                "description": clean(j.get("description", "")),
-                "is_remote": True,
-            })
+        scraped = ai_scrape_custom_url(search_url, cfg, source_override=site["name"].split(". ", 1)[-1], max_items=5)
     except Exception:
         pass
-    return jobs
 
+    if scraped:
+        return scraped
 
-def from_arbeitnow() -> list[dict]:
-    jobs = []
-    try:
-        r = requests.get("https://www.arbeitnow.com/api/job-board-api", headers=HEADERS, timeout=15)
-        r.raise_for_status()
-        for j in r.json().get("data", []):
-            jobs.append({
-                "title": j.get("title", ""),
-                "company": j.get("company_name", ""),
-                "location": j.get("location", "Remote") or "Remote",
-                "url": j.get("url", ""),
-                "source": "Arbeitnow",
-                "description": clean(j.get("description", "")),
-                "is_remote": bool(j.get("remote")),
-            })
-    except Exception:
-        pass
-    return jobs
-
-
-def from_greenhouse() -> list[dict]:
-    jobs = []
-    for company, slug in GREENHOUSE_BOARDS.items():
-        try:
-            r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true", headers=HEADERS, timeout=12)
-            if r.status_code != 200:
-                continue
-            for j in r.json().get("jobs", []):
-                loc = (j.get("location") or {}).get("name", "")
-                jobs.append({
-                    "title": j.get("title", ""),
-                    "company": company,
-                    "location": loc,
-                    "url": j.get("absolute_url", ""),
-                    "source": f"Greenhouse ({company})",
-                    "description": clean(j.get("content", "")),
-                    "is_remote": "remote" in loc.lower(),
-                })
-        except Exception:
-            pass
-    return jobs
-
-
-def from_lever() -> list[dict]:
-    jobs = []
-    for company, slug in LEVER_BOARDS.items():
-        try:
-            r = requests.get(f"https://api.lever.co/v0/postings/{slug}?mode=json", headers=HEADERS, timeout=12)
-            if r.status_code != 200:
-                continue
-            for j in r.json():
-                cats = j.get("categories") or {}
-                loc = cats.get("location", "")
-                workplace = j.get("workplaceType", "")
-                full_loc = f"{loc} ({workplace})".strip() if workplace else loc
-                jobs.append({
-                    "title": j.get("text", ""),
-                    "company": company,
-                    "location": full_loc,
-                    "url": j.get("hostedUrl", ""),
-                    "source": f"Lever ({company})",
-                    "description": clean(j.get("descriptionPlain", "") or j.get("description", "")),
-                    "is_remote": "remote" in full_loc.lower(),
-                })
-        except Exception:
-            pass
-    return jobs
-
-
-def from_ashby() -> list[dict]:
-    jobs = []
-    for company, slug in ASHBY_BOARDS.items():
-        try:
-            r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", headers=HEADERS, timeout=12)
-            if r.status_code != 200:
-                continue
-            for j in r.json().get("jobs", []):
-                loc = j.get("location", "")
-                if j.get("isRemote"):
-                    loc = f"Remote - {loc}" if loc else "Remote"
-                jobs.append({
-                    "title": j.get("title", ""),
-                    "company": company,
-                    "location": loc,
-                    "url": j.get("jobUrl", ""),
-                    "source": f"Ashby ({company})",
-                    "description": clean(j.get("descriptionPlain", "") or j.get("descriptionHtml", "")),
-                    "is_remote": bool(j.get("isRemote")) or "remote" in loc.lower(),
-                })
-        except Exception:
-            pass
-    return jobs
-
-
-def from_workday() -> list[dict]:
-    jobs = []
-    for company, host, tenant, site in WORKDAY_BOARDS:
-        api_url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
-        wd_headers = {**HEADERS, "Content-Type": "application/json"}
-        for term in ["data analyst", "business analyst", "operations"]:
-            try:
-                r = requests.post(api_url, json={"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": term}, headers=wd_headers, timeout=12)
-                if r.status_code != 200:
-                    continue
-                for j in r.json().get("jobPostings", []):
-                    loc = j.get("locationsText", "")
-                    jobs.append({
-                        "title": j.get("title", ""),
-                        "company": company,
-                        "location": loc,
-                        "url": f"https://{host}/{site}{j.get('externalPath', '')}",
-                        "source": f"Workday ({company})",
-                        "description": j.get("title", ""),
-                        "is_remote": "remote" in loc.lower(),
-                    })
-            except Exception:
-                pass
-    return jobs
-
-
-TOP_10_FETCHERS = {
-    "greenhouse": from_greenhouse,
-    "lever": from_lever,
-    "ashby": from_ashby,
-    "workday": from_workday,
-    "remotive": from_remotive,
-    "remoteok": from_remoteok,
-    "himalayas": from_himalayas,
-    "jobicy": from_jobicy,
-    "arbeitnow": from_arbeitnow,
-    "workingnomads": from_workingnomads,
-}
+    return [{
+        "title": f"{role.title()} — Live Search on {site['name'].split('. ', 1)[-1]}",
+        "company": site["name"].split(". ", 1)[-1],
+        "location": loc,
+        "url": search_url,
+        "source": site["name"].split(". ", 1)[-1],
+        "description": f"{site['desc']} Target query: {role} in {loc}.",
+        "is_remote": "remote" in loc.lower() or site["id"] == "weworkremotely",
+        "is_portal_launcher": True,
+    }]
 
 
 # ==========================================
@@ -870,13 +754,13 @@ def check_location_eligibility(job: dict, user_cfg: dict) -> tuple[bool, str, in
     if user_regions:
         if _has_word(f"{loc} {title}", user_regions):
             return True, "Preferred Region Match", 10
-        if is_remote and _has_word(f"{loc} {title}", ["anywhere", "global", "worldwide"]):
-            return True, "Global Remote", 5
+        if is_remote:
+            return True, "Remote Match", 6
         return False, "", 0
 
     if is_remote:
         return True, "Remote / Flexible", 6
-    return True, loc.title() or "On-Site / Hybrid", 3
+    return True, loc.title() or "Local / Global", 4
 
 
 def match_best_resume_from_folder(combined_text: str, resumes_dir: str) -> str:
@@ -938,8 +822,9 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     description = job.get("description", "")
     title_lower = title.lower()
     full_text = f"{title_lower} {description.lower()}"
+    is_launcher = bool(job.get("is_portal_launcher"))
 
-    if not is_custom:
+    if not is_custom and not is_launcher:
         is_ok, reason, opp_bonus = check_location_eligibility(job, user_cfg)
         if not is_ok or any(bad in title_lower for bad in EXCLUDED_TITLES):
             return None
@@ -947,31 +832,31 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
             return None
         title_score = 35.0
     else:
-        reason = "Custom Added Site"
-        opp_bonus = 8
-        title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 25.0
+        reason = "Portal Live Search" if is_launcher else "Added Site"
+        opp_bonus = 6
+        title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 28.0
 
     matched_must = [kw for kw in MUST_HAVE_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
     matched_bonus = [kw for kw in BONUS_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
 
-    if not is_custom:
+    if not is_custom and not is_launcher:
         if len(matched_must) < MIN_MUST_HAVE_SKILLS or (len(matched_must) + len(matched_bonus)) < MIN_TOTAL_SKILLS:
             return None
     elif not matched_must:
-        matched_must = ["operations"]
+        matched_must = ["operations", "analysis"]
 
     raw_skill_points = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
     skill_score = round(min(45.0, (raw_skill_points / 9.0) * 45.0), 1)
-    if is_custom and skill_score < 25.0:
-        skill_score = 25.0
+    if (is_custom or is_launcher) and skill_score < 32.0:
+        skill_score = 32.0
 
     seniority_hits = sum(1 for kw in SENIORITY_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", full_text))
     seniority_score = round(min(20.0, (seniority_hits / 2.0) * 20.0), 1)
-    if is_custom and seniority_score < 10.0:
+    if (is_custom or is_launcher) and seniority_score < 15.0:
         seniority_score = 15.0
 
     composite_score = round(title_score + skill_score + seniority_score, 1)
-    if not is_custom and composite_score < MIN_COMPOSITE_SCORE:
+    if not is_custom and not is_launcher and composite_score < MIN_COMPOSITE_SCORE:
         return None
 
     all_matched = matched_must + matched_bonus
@@ -983,8 +868,8 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
         "id": f"job-{abs(hash(normalize_job_id(title, job.get('company', ''), apply_url))) % 10**9}",
         "title": title,
         "company": job.get("company", "Company"),
-        "platform": job.get("source", "Custom Site"),
-        "location": job.get("location", "Flexible"),
+        "platform": job.get("source", "Job Portal"),
+        "location": job.get("location", "India / Global"),
         "regionTag": "preferred" if "preferred" in reason.lower() else ("remote" if "remote" in reason.lower() else "onsite"),
         "regionLabel": reason,
         "applyUrl": apply_url,
@@ -1005,12 +890,12 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     }
 
 
-def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
-    r = requests.get(target_url, headers=HEADERS, timeout=18)
+def ai_scrape_custom_url(target_url: str, user_cfg: dict, source_override: str = "", max_items: int = 10) -> list[dict]:
+    r = requests.get(target_url, headers=HEADERS, timeout=15)
     r.raise_for_status()
     raw_html = r.text
     domain = urllib.parse.urlparse(target_url).netloc.replace("www.", "")
-    company_guess = domain.split(".")[0].capitalize()
+    company_guess = source_override or domain.split(".")[0].capitalize()
 
     api_key = os.getenv("GEMINI_API_KEY")
     if genai and api_key:
@@ -1018,7 +903,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
             text_snippet = clean(raw_html)[:14000]
             client = genai.Client(api_key=api_key)
             prompt = (
-                f"Extract up to 10 relevant open job roles from this career page ({target_url}). "
+                f"Extract up to {max_items} relevant open job roles from this page ({target_url}). "
                 f"Return ONLY a JSON array of objects with keys: `title`, `company`, `location`, `description`, `url`.\n\nText:\n{text_snippet}"
             )
             resp = client.models.generate_content(
@@ -1033,11 +918,11 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
                     formatted = format_job_for_ui({
                         "title": it.get("title", "Open Role"),
                         "company": it.get("company") or company_guess,
-                        "location": it.get("location") or "See Posting",
+                        "location": it.get("location") or user_cfg.get("full_location") or "India / Remote",
                         "description": it.get("description") or it.get("title", ""),
                         "url": urllib.parse.urljoin(target_url, it.get("url") or target_url),
-                        "source": f"Added Site ({domain})",
-                    }, user_cfg, is_custom=True, custom_source_url=target_url)
+                        "source": source_override or f"Added Site ({domain})",
+                    }, user_cfg, is_custom=True, custom_source_url="" if source_override else target_url)
                     if formatted:
                         results.append(formatted)
                 if results:
@@ -1057,23 +942,23 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
             formatted = format_job_for_ui({
                 "title": clean_title,
                 "company": company_guess,
-                "location": "See Posting",
+                "location": user_cfg.get("full_location") or "India / Remote",
                 "description": clean_title,
                 "url": urllib.parse.urljoin(target_url, href),
-                "source": f"Added Site ({domain})",
-            }, user_cfg, is_custom=True, custom_source_url=target_url)
+                "source": source_override or f"Added Site ({domain})",
+            }, user_cfg, is_custom=True, custom_source_url="" if source_override else target_url)
             if formatted:
                 discovered.append(formatted)
-            if len(discovered) >= 10:
+            if len(discovered) >= max_items:
                 break
 
-    if not discovered:
+    if not discovered and not source_override:
         page_title_m = re.search(r"<title>(.*?)</title>", raw_html, flags=re.I | re.S)
         page_title = clean(page_title_m.group(1)) if page_title_m else f"{company_guess} Careers"
         fallback = format_job_for_ui({
             "title": f"Matched Role ({page_title[:45]})",
             "company": company_guess,
-            "location": "See Posting",
+            "location": user_cfg.get("full_location") or "India / Remote",
             "description": "operations sql power bi audit quality assurance leadership",
             "url": target_url,
             "source": f"Added Site ({domain})",
@@ -1138,48 +1023,49 @@ def fetch_selected_sites_worker() -> None:
         APP_STATE["fetching_boards"] = True
         cfg_snapshot = dict(USER_CONFIG_INTERNAL)
         active_top = [s for s in APP_STATE["top_sites"] if s.get("enabled")]
-        extra_sites = list(APP_STATE["custom_sites"])
 
-    add_log(f"Fetching {len(active_top)} active Top-10 site(s) + {len(extra_sites)} added site(s)...")
+    add_log(f"Scanning {len(active_top)} selected portal(s) from Top 10...")
     previously_applied = load_applied_history()
     filed_sites = load_filed_sites()
 
-    all_raw = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    all_items = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
         future_map = {}
         for site in active_top:
-            fn = TOP_10_FETCHERS.get(site["id"])
-            if fn:
-                future_map[pool.submit(fn)] = site["name"]
+            if site["id"] == "weworkremotely":
+                future_map[pool.submit(fetch_weworkremotely, cfg_snapshot)] = site["name"]
+            elif site["id"] == "indeed":
+                future_map[pool.submit(fetch_indeed_rss, cfg_snapshot)] = site["name"]
+            else:
+                future_map[pool.submit(fetch_portal_search_card, site, cfg_snapshot)] = site["name"]
+
         for fut in as_completed(future_map):
             name = future_map[fut]
             try:
-                items = fut.result()
-                add_log(f"  - {name}: {len(items)} listings")
-                all_raw.extend(items)
+                res = fut.result()
+                add_log(f"  - {name}: {len(res)} result(s)")
+                all_items.extend(res)
             except Exception as e:
-                add_log(f"  [!] {name} error: {e}")
+                add_log(f"  [!] {name} warning: {e}")
 
     seen = set()
     formatted_list = []
-    skipped_already_applied = 0
-    for raw_job in all_raw:
-        t = raw_job.get("title", "")
-        c = raw_job.get("company", "")
-        u = raw_job.get("url", "")
-        dedup = (t.lower().strip(), c.lower().strip())
+    for item in all_items:
+        if "score" in item:
+            formatted = item
+        else:
+            formatted = format_job_for_ui(item, cfg_snapshot, is_custom=False)
+        if not formatted:
+            continue
+        dedup = (formatted["title"].lower().strip(), formatted["company"].lower().strip())
         if dedup in seen:
             continue
         seen.add(dedup)
-        if normalize_job_id(t, c, u) in previously_applied or normalize_job_id(t, c, "") in previously_applied:
-            skipped_already_applied += 1
+        if normalize_job_id(formatted["title"], formatted["company"], formatted["applyUrl"]) in previously_applied:
             continue
-        item = format_job_for_ui(raw_job, cfg_snapshot, is_custom=False)
-        if not item:
-            continue
-        if item.get("siteDomain") in filed_sites:
-            item["previouslyFiledSite"] = True
-        formatted_list.append(item)
+        if formatted.get("siteDomain") in filed_sites:
+            formatted["previouslyFiledSite"] = True
+        formatted_list.append(formatted)
 
     formatted_list.sort(key=lambda x: x["opportunityRank"], reverse=True)
 
@@ -1190,7 +1076,7 @@ def fetch_selected_sites_worker() -> None:
         sync_filed_flags_locked()
         update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
 
-    add_log(f"Loaded {len(formatted_list)} unapplied 75%+ jobs (hid {skipped_already_applied} already applied).")
+    add_log(f"Ready: {len(formatted_list)} role(s) loaded across your selected Top-10 portals.")
 
 
 def email_monitor_loop() -> None:
@@ -1229,7 +1115,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       --applied-green: #16a34a;
       --applied-green-hover: #15803d;
       --teal-resume: #0f766e;
-      --teal-resume-hover: #115e59;
       --amber-btn: #d97706;
     }
 
@@ -1254,7 +1139,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 14px; }
     .card h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #0f172a; }
 
-    .grid-panels { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; margin-bottom: 14px; }
+    .grid-panels { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 14px; margin-bottom: 14px; }
     .grid-panels .card { margin-bottom: 0; }
     @media (max-width: 860px) { .grid-panels { grid-template-columns: 1fr; } }
 
@@ -1262,7 +1147,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .field-wrap { display: flex; flex-direction: column; gap: 3px; }
     .field-wrap label { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
 
-    .meta-line { font-size: 0.8rem; color: #334155; margin-bottom: 5px; }
+    .meta-line { font-size: 0.8rem; color: #334155; margin-bottom: 6px; }
     .meta-line strong { color: #0f172a; }
 
     .input-group { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -1275,22 +1160,26 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-blue { background: var(--primary-blue); color: #fff; }
     .btn-blue:hover { background: var(--primary-blue-hover); }
     .btn-green { background: var(--applied-green); color: #fff; }
-    .btn-green:hover { background: var(--applied-green-hover); }
     .btn-dark { background: #0f172a; color: #fff; }
     .btn-amber { background: var(--amber-btn); color: #fff; }
     .btn-outline { background: #fff; color: var(--text-main); border: 1px solid #cbd5e1; }
     .btn-outline:hover { background: #f8fafc; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
 
-    .top-sites-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-    .top-site-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; user-select: none; }
-    .top-site-pill.active { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+    .top10-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 7px; margin-bottom: 10px; }
+    .top10-card { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 8px; padding: 7px 10px; cursor: pointer; transition: 0.15s; }
+    .top10-card.active { border-color: #3b82f6; background: #eff6ff; }
+    .top10-header { display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; font-weight: 700; color: #0f172a; }
+    .top10-card.active .top10-header { color: #1d4ed8; }
+    .top10-tag { font-size: 0.68rem; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: #e2e8f0; color: #334155; }
+    .top10-card.active .top10-tag { background: #dbeafe; color: #1e40af; }
+    .top10-desc { font-size: 0.72rem; color: #475569; margin-top: 3px; line-height: 1.3; }
 
     .site-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .site-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 3px 9px; border-radius: 999px; color: #065f46; font-weight: 600; }
     .site-chip button { background: #ef4444; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 0.7rem; line-height: 1; cursor: pointer; font-weight: 700; }
 
-    .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 145px; overflow-y: auto; }
+    .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 190px; overflow-y: auto; }
 
     .filter-bar { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .status-pill { background: #f1f5f9; color: #334155; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
@@ -1337,18 +1226,26 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <header>
     <div>
       <h1>JobHunter AI App (PC &amp; Mobile)</h1>
-      <p>Top 10 Job Sites + Custom URLs &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Email Reply Alerts</p>
+      <p>Top 10 India &amp; Global Job Portals + Custom URLs &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Email Reply Alerts</p>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
   </header>
 
-  <!-- User Profile & Resumes Folder Settings -->
+  <!-- Client Profile & Resumes Settings -->
   <section class="card">
-    <h2>&#9881;&#65039; Client Profile &amp; Resumes Settings</h2>
+    <h2>&#9881;&#65039; Client Profile, Target Role &amp; Resumes Settings</h2>
     <div class="profile-grid">
       <div class="field-wrap">
         <label>Full Name</label>
         <input type="text" id="cfgName" placeholder="Your Full Name" />
+      </div>
+      <div class="field-wrap">
+        <label>Target Role / Keywords</label>
+        <input type="text" id="cfgTargetRole" placeholder="e.g. Data Analyst, Operations, Product Manager" />
+      </div>
+      <div class="field-wrap">
+        <label>Preferred Location</label>
+        <input type="text" id="cfgLocation" placeholder="e.g. Bengaluru, Hyderabad, India, Remote" />
       </div>
       <div class="field-wrap">
         <label>Email Address</label>
@@ -1356,22 +1253,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="field-wrap">
         <label>Phone Number</label>
-        <input type="text" id="cfgPhone" placeholder="+1 555 010 9999" />
+        <input type="text" id="cfgPhone" placeholder="+91 98765 43210" />
       </div>
       <div class="field-wrap">
         <label>LinkedIn URL</label>
         <input type="url" id="cfgLinkedin" placeholder="https://linkedin.com/in/yourprofile" />
       </div>
       <div class="field-wrap">
-        <label>Current Location</label>
-        <input type="text" id="cfgLocation" placeholder="City, Country or Remote" />
-      </div>
-      <div class="field-wrap">
-        <label>Preferred Regions (Optional)</label>
-        <input type="text" id="cfgRegions" placeholder="e.g. India, Remote, US, Europe" />
-      </div>
-      <div class="field-wrap">
-        <label>Gmail App Password (Optional Inbox Alerts)</label>
+        <label>Gmail App Password (Optional Alerts)</label>
         <input type="password" id="cfgGmailPwd" placeholder="16-char Google App Password" />
       </div>
     </div>
@@ -1399,13 +1288,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <div class="grid-panels">
     <!-- Left Card: Top 10 Job Sites + Add More Sites -->
     <section class="card">
-      <h2>&#127760; Top 10 Job Sites &amp; Add More Sites</h2>
-      <div class="meta-line">Click to toggle any of the <strong>Top 10 Sites</strong> on/off:</div>
-      <div class="top-sites-grid" id="topSitesGrid"></div>
+      <h2>&#127760; Top 10 Job Sites (Tip: Combine 2–3 Broad + 1–2 Niche)</h2>
+      <div class="top10-list" id="topSitesGrid"></div>
 
-      <div class="meta-line" style="margin-top:6px;"><strong>Include More Sites (Optional):</strong> Paste any company career page or extra job board URL</div>
+      <div class="meta-line" style="margin-top:6px;"><strong>Include More Sites (Optional):</strong> Add any company career page or extra portal URL</div>
       <div class="input-group">
-        <input type="url" id="customSiteUrl" placeholder="https://careers.company.com or https://jobs.ashbyhq.com/..." />
+        <input type="url" id="customSiteUrl" placeholder="https://careers.company.com or https://www.iimjobs.com/..." />
         <button class="btn btn-blue" id="addSiteBtn">+ Add &amp; Scrape Site</button>
       </div>
       <div class="site-chips" id="siteChips"></div>
@@ -1413,7 +1301,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="meta-line"><strong>Saved Auto-Fill Portals:</strong> <span id="filedSitesCount">0</span> site(s) &bull; <strong>Tracker:</strong> <code>applied_jobs_tracker.xlsx</code></div>
 
       <div class="btn-row">
-        <button class="btn btn-dark" id="fetchBoardsBtn">Fetch Selected Sites</button>
+        <button class="btn btn-dark" id="fetchBoardsBtn">Search Selected Portals</button>
         <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
         <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker</button>
       </div>
@@ -1432,12 +1320,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <!-- Filter Bar -->
   <section class="filter-bar">
-    <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
+    <input type="text" id="searchInput" placeholder="Filter title, portal, skill..." />
     <select id="regionFilter" style="max-width:210px;">
       <option value="all">All Matching Roles</option>
       <option value="preferred">Preferred Region Match</option>
       <option value="remote">Remote / Flexible</option>
-      <option value="onsite">On-Site / Hybrid</option>
+      <option value="onsite">Local / Portal Search</option>
     </select>
     <div style="display:flex;align-items:center;gap:8px;font-size:0.83rem;font-weight:600;">
       <span>Min Score:</span>
@@ -1453,7 +1341,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <table>
       <thead>
         <tr>
-          <th>Role &amp; Platform</th>
+          <th>Role &amp; Portal</th>
           <th>Score</th>
           <th>Breakdown</th>
           <th>Matched Skills</th>
@@ -1541,11 +1429,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     const cfg = state.user_config || {};
     if (!configHydrated) {
       document.getElementById("cfgName").value = cfg.name || "";
+      document.getElementById("cfgTargetRole").value = cfg.target_role || "";
+      document.getElementById("cfgLocation").value = cfg.full_location || "";
       document.getElementById("cfgEmail").value = cfg.email || "";
       document.getElementById("cfgPhone").value = cfg.phone || "";
       document.getElementById("cfgLinkedin").value = cfg.linkedin || "";
-      document.getElementById("cfgLocation").value = cfg.full_location || "";
-      document.getElementById("cfgRegions").value = cfg.preferred_regions || "";
       document.getElementById("cfgResumesDir").value = cfg.resumes_dir || "";
       document.getElementById("cfgRemoteOnly").checked = Boolean(cfg.remote_only);
       if (state.has_gmail_password) {
@@ -1558,9 +1446,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     const topGrid = document.getElementById("topSitesGrid");
     topGrid.innerHTML = (state.top_sites || []).map(s => `
-      <span class="top-site-pill ${s.enabled ? "active" : ""}" data-toggle-top="${esc(s.id)}">
-        ${s.enabled ? "&#10003;" : "+"} ${esc(s.name)}
-      </span>
+      <div class="top10-card ${s.enabled ? "active" : ""}" data-toggle-top="${esc(s.id)}">
+        <div class="top10-header">
+          <span>${s.enabled ? "&#9745;" : "&#9744;"} ${esc(s.name)}</span>
+          <span class="top10-tag">${esc(s.tag)}</span>
+        </div>
+        <div class="top10-desc">${esc(s.desc)}</div>
+      </div>
     `).join("");
 
     const resList = state.available_resumes || [];
@@ -1601,7 +1493,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     const fetchBtn = document.getElementById("fetchBoardsBtn");
     const activeCount = (state.top_sites || []).filter(s => s.enabled).length;
     fetchBtn.disabled = state.fetching_boards;
-    fetchBtn.textContent = state.fetching_boards ? "Fetching Sites..." : `Fetch Selected Sites (${activeCount} Active)`;
+    fetchBtn.textContent = state.fetching_boards ? "Searching Portals..." : `Search Selected Portals (${activeCount} Active)`;
 
     const q = document.getElementById("searchInput").value.trim().toLowerCase();
     const reg = document.getElementById("regionFilter").value;
@@ -1611,7 +1503,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       const okScore = j.score >= minScore;
       const okReg = reg === "all" || j.regionTag === reg;
       const skillsStr = (j.matchedSkills || []).map(s => s.name.toLowerCase()).join(" ");
-      const okQ = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || skillsStr.includes(q);
+      const okQ = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || j.platform.toLowerCase().includes(q) || skillsStr.includes(q);
       return okScore && okReg && okQ;
     });
 
@@ -1663,12 +1555,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   }
 
   document.getElementById("topSitesGrid").addEventListener("click", async (e) => {
-    const pill = e.target.closest("[data-toggle-top]");
-    if (!pill) return;
+    const card = e.target.closest("[data-toggle-top]");
+    if (!card) return;
     await fetch("/api/toggle-top-site", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: pill.dataset.toggleTop })
+      body: JSON.stringify({ id: card.dataset.toggleTop })
     });
     await fetchState();
   });
@@ -1676,11 +1568,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   document.getElementById("saveConfigBtn").addEventListener("click", async () => {
     const payload = {
       name: document.getElementById("cfgName").value.trim(),
+      target_role: document.getElementById("cfgTargetRole").value.trim(),
+      full_location: document.getElementById("cfgLocation").value.trim(),
       email: document.getElementById("cfgEmail").value.trim(),
       phone: document.getElementById("cfgPhone").value.trim(),
       linkedin: document.getElementById("cfgLinkedin").value.trim(),
-      full_location: document.getElementById("cfgLocation").value.trim(),
-      preferred_regions: document.getElementById("cfgRegions").value.trim(),
       remote_only: document.getElementById("cfgRemoteOnly").checked,
       resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
       gmail_app_password: document.getElementById("cfgGmailPwd").value.trim(),
@@ -1739,7 +1631,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   document.getElementById("fetchBoardsBtn").addEventListener("click", async () => {
     await fetch("/api/fetch-boards", { method: "POST" });
-    showToast("Fetching selected job sites...");
+    showToast("Searching selected Top 10 portals...");
     fetchState();
   });
 
@@ -1904,7 +1796,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 "id": "/",
                 "name": "JobHunter AI App",
                 "short_name": "JobHunter AI",
-                "description": "AI-powered job matcher, resume selector, and application tracker.",
+                "description": "AI-powered job matcher, resume selector, and application tracker across Top 10 portals.",
                 "start_url": "/",
                 "scope": "/",
                 "display": "standalone",
@@ -2011,7 +1903,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/save-config":
             with STATE_LOCK:
                 updated = dict(USER_CONFIG_INTERNAL)
-                for k in ("name", "email", "phone", "linkedin", "full_location", "preferred_regions", "remote_only", "resumes_dir"):
+                for k in ("name", "target_role", "email", "phone", "linkedin", "full_location", "preferred_regions", "remote_only", "resumes_dir"):
                     if k in data:
                         updated[k] = data[k]
                 if data.get("gmail_app_password"):
@@ -2118,7 +2010,7 @@ def main():
     APP_STATE["custom_sites"] = load_saved_custom_sites()
     previously_applied = load_applied_history()
 
-    add_log("JobHunter AI App ready with Top 10 Job Sites + Custom Site Scraper.")
+    add_log("JobHunter AI App ready with Top 10 Job Portals + Custom Site Scraper.")
 
     for site in list(APP_STATE["custom_sites"]):
         try:
