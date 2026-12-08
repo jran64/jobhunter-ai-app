@@ -2165,47 +2165,46 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             self.wfile.write(page)
 
         elif self.path == "/manifest.json":
-            self._send_json({
-                "name": "JobHunter AI App",
-                "short_name": "JobHunter AI",
-                "start_url": "/",
-                "display": "standalone",
-                "background_color": "#f4f6f9",
-                "theme_color": "#0f172a",
-                "icons": [
-                    {
-                        "src": "/icon-512.png",
-                        "sizes": "512x512",
-                        "type": "image/png",
-                        "purpose": "any maskable",
-                    }
-                ],
-            })
+         self._send_json({
+             "name": "JobHunter AI App",
+             "short_name": "JobHunter AI",
+             "description": "AI-powered remote job matcher, resume selector, and application tracker.",
+             "start_url": "/",
+             "display": "standalone",
+             "background_color": "#f4f6f9",
+             "theme_color": "#0f172a",
+             "icons": [
+                 {
+                     "src": "/icon-192.png",
+                     "sizes": "192x192",
+                     "type": "image/png",
+                     "purpose": "any",
+                 },
+                 {
+                     "src": "/icon-512.png",
+                     "sizes": "512x512",
+                     "type": "image/png",
+                     "purpose": "any",
+                 },
+             ],
+         })
 
-        elif self.path == "/sw.js":
-            sw_code = b"self.addEventListener('fetch', function(event) {});"
-            self.send_response(200)
-            self.send_header("Content-Type", "application/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(sw_code)))
-            self.end_headers()
-            self.wfile.write(sw_code)
-
-        elif self.path == "/.well-known/assetlinks.json":
-            if os.path.exists(ASSETLINKS_FILE):
-                with open(ASSETLINKS_FILE, "r", encoding="utf-8") as f:
-                    self._send_json(json.load(f))
-            else:
-                self._send_json([])
-
-        elif self.path == "/icon-512.png":
-            if os.path.exists(ICON_FILE):
-                with open(ICON_FILE, "rb") as f:
-                    icon_bytes = f.read()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/png")
-                self.send_header("Content-Length", str(len(icon_bytes)))
-                self.end_headers()
-                self.wfile.write(icon_bytes)
+     elif self.path in ("/icon-512.png", "/icon-192.png"):
+         size = 192 if "192" in self.path else 512
+         if os.path.exists(ICON_FILE) and size == 512:
+             with open(ICON_FILE, "rb") as f:
+                 icon_bytes = f.read()
+         else:
+             def _png_chunk(tag: bytes, data: bytes) -> bytes:
+                 return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+             raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * size) for _ in range(size))
+             ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
+             icon_bytes = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9)) + _png_chunk(b"IEND", b"")
+         self.send_response(200)
+         self.send_header("Content-Type", "image/png")
+         self.send_header("Content-Length", str(len(icon_bytes)))
+         self.end_headers()
+         self.wfile.write(icon_bytes)
             else:
                 self.send_error(404)
 
