@@ -1661,13 +1661,19 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             })
 
         elif self.path in ("/icon-512.png", "/icon-192.png"):
-            size = 192 if "192" in self.path else 512
+          size = 192 if "192" in self.path else 512
+          root_png = os.path.join(APP_DIR, f"icon-{size}.png")
+          if os.path.exists(root_png):
+            icon_bytes = open(root_png, "rb").read()
+          elif os.path.exists(ICON_FILE) and size == 512:
+            icon_bytes = open(ICON_FILE, "rb").read()
+          else:
             icon_bytes = self._make_png_bytes(size, size)
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(icon_bytes)))
-            self.end_headers()
-            self.wfile.write(icon_bytes)
+          self.send_response(200)
+          self.send_header("Content-Type", "image/png")
+          self.send_header("Content-Length", str(len(icon_bytes)))
+          self.end_headers()
+          self.wfile.write(icon_bytes)
 
         elif self.path == "/screenshot-wide.png":
             img = self._make_png_bytes(1280, 720)
