@@ -2189,7 +2189,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
              ],
          })
 
-     elif self.path in ("/icon-512.png", "/icon-192.png"):
+         elif self.path in ("/icon-512.png", "/icon-192.png"):
          size = 192 if "192" in self.path else 512
          if os.path.exists(ICON_FILE) and size == 512:
              with open(ICON_FILE, "rb") as f:
