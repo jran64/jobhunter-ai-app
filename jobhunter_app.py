@@ -1,7 +1,5 @@
 import csv
-import email
 import html
-import imaplib
 import json
 import os
 import re
@@ -9,14 +7,12 @@ import socket
 import struct
 import sys
 import threading
-import time
 import urllib.parse
 import webbrowser
 import xml.etree.ElementTree as ET
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from email.header import decode_header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -46,7 +42,6 @@ APPLIED_LOG_FILE = os.path.join(DATA_DIR, "applied_jobs.json")
 FILED_SITES_FILE = os.path.join(DATA_DIR, "autofill_sites.json")
 CUSTOM_SITES_FILE = os.path.join(DATA_DIR, "custom_sites.json")
 ACTIVE_TOP_SITES_FILE = os.path.join(DATA_DIR, "active_top_sites.json")
-EMAIL_ALERTS_FILE = os.path.join(DATA_DIR, "company_email_alerts.json")
 EXCEL_TRACKER_FILE = os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx")
 ASSETLINKS_FILE = os.path.join(DATA_DIR, "assetlinks.json")
 ICON_FILE = os.path.join(DATA_DIR, "icon-512.png")
@@ -92,6 +87,7 @@ TOP_10_JOB_SITES = [
         "id": "naukri",
         "name": "1. Naukri",
         "tag": "Broad • India",
+        "desc": "One of the largest job portals in India across industries and experience levels.",
         "url": "https://www.naukri.com",
         "search_tpl": "https://www.naukri.com/{role_slug}-jobs-in-{loc_slug}",
         "enabled": True,
@@ -100,6 +96,7 @@ TOP_10_JOB_SITES = [
         "id": "linkedin",
         "name": "2. LinkedIn",
         "tag": "Broad • Global",
+        "desc": "Best for networking, finding referrals, and applying to corporate and global roles.",
         "url": "https://www.linkedin.com/jobs",
         "search_tpl": "https://www.linkedin.com/jobs/search/?keywords={role_q}&location={loc_q}",
         "enabled": True,
@@ -108,6 +105,7 @@ TOP_10_JOB_SITES = [
         "id": "indeed",
         "name": "3. Indeed",
         "tag": "Broad • Local & Global",
+        "desc": "A broad job aggregator with high listing volume across local and international roles.",
         "url": "https://in.indeed.com",
         "search_tpl": "https://in.indeed.com/jobs?q={role_q}&l={loc_q}",
         "enabled": True,
@@ -116,6 +114,7 @@ TOP_10_JOB_SITES = [
         "id": "foundit",
         "name": "4. Foundit (Monster)",
         "tag": "Broad • India & Global",
+        "desc": "A long-running general job board covering Indian and international listings.",
         "url": "https://www.foundit.in",
         "search_tpl": "https://www.foundit.in/srp/results?query={role_q}&locations={loc_q}",
         "enabled": False,
@@ -124,6 +123,7 @@ TOP_10_JOB_SITES = [
         "id": "wellfound",
         "name": "5. Wellfound",
         "tag": "Niche • Startups",
+        "desc": "A top platform for startup jobs, equity roles, and direct founder outreach.",
         "url": "https://wellfound.com/jobs",
         "search_tpl": "https://wellfound.com/role/{role_slug}",
         "enabled": True,
@@ -132,6 +132,7 @@ TOP_10_JOB_SITES = [
         "id": "instahyre",
         "name": "6. Instahyre",
         "tag": "Niche • Tech & Corporate",
+        "desc": "Popular in India for curated tech and corporate roles where companies reach out to matching profiles.",
         "url": "https://www.instahyre.com",
         "search_tpl": "https://www.instahyre.com/search-jobs/?designation={role_q}&location={loc_q}",
         "enabled": False,
@@ -140,6 +141,7 @@ TOP_10_JOB_SITES = [
         "id": "internshala",
         "name": "7. Internshala",
         "tag": "Niche • Internships & Freshers",
+        "desc": "A go-to board in India for internships and fresher jobs with transparent pay details.",
         "url": "https://internshala.com",
         "search_tpl": "https://internshala.com/jobs/{role_slug}-jobs/",
         "enabled": False,
@@ -148,6 +150,7 @@ TOP_10_JOB_SITES = [
         "id": "glassdoor",
         "name": "8. Glassdoor",
         "tag": "Broad • Reviews & Salaries",
+        "desc": "Useful for pairing job listings with company reviews and salary insights.",
         "url": "https://www.glassdoor.co.in/Job/index.htm",
         "search_tpl": "https://www.glassdoor.co.in/Job/jobs.htm?sc.keyword={role_q}",
         "enabled": False,
@@ -156,6 +159,7 @@ TOP_10_JOB_SITES = [
         "id": "weworkremotely",
         "name": "9. We Work Remotely",
         "tag": "Niche • Remote",
+        "desc": "Focused on remote work across tech, marketing, and operations.",
         "url": "https://weworkremotely.com",
         "search_tpl": "https://weworkremotely.com/remote-jobs/search?term={role_q}",
         "enabled": True,
@@ -164,6 +168,7 @@ TOP_10_JOB_SITES = [
         "id": "cutshort_iimjobs",
         "name": "10. Cutshort / IIMJobs",
         "tag": "Niche • India Tech & Mgmt",
+        "desc": "Cutshort for startup/tech invites and IIMJobs for business, finance, and management roles.",
         "url": "https://cutshort.io",
         "search_tpl": "https://cutshort.io/jobs/{role_slug}-jobs",
         "enabled": False,
@@ -199,7 +204,9 @@ def load_user_config() -> dict:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 saved = json.load(f)
                 if isinstance(saved, dict):
-                    cfg.update({k: v for k, v in saved.items() if v is not None})
+                    for k in DEFAULT_USER_CONFIG:
+                        if k in saved and saved[k] is not None:
+                            cfg[k] = saved[k]
         except Exception:
             pass
     if not cfg.get("resumes_dir"):
@@ -216,9 +223,10 @@ def save_user_config(cfg: dict) -> dict:
     resumes_dir = (cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
     cfg["resumes_dir"] = resumes_dir
     os.makedirs(resumes_dir, exist_ok=True)
+    clean_cfg = {k: cfg.get(k, DEFAULT_USER_CONFIG[k]) for k in DEFAULT_USER_CONFIG}
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
-    return cfg
+        json.dump(clean_cfg, f, indent=2)
+    return clean_cfg
 
 
 HEADERS = {
@@ -359,7 +367,6 @@ def record_filed_site(job: dict, user_cfg: dict) -> dict[str, dict]:
     domain = extract_site_domain(job.get("applyUrl", ""))
     if domain:
         existing = sites.get(domain, {})
-        safe_profile = {k: v for k, v in user_cfg.items() if k != "gmail_app_password"}
         sites[domain] = {
             "domain": domain,
             "company": job.get("company", existing.get("company", "")),
@@ -368,7 +375,7 @@ def record_filed_site(job: dict, user_cfg: dict) -> dict[str, dict]:
             "resume_used": job.get("resumeFile", ""),
             "jd_url": job.get("applyUrl", ""),
             "role_title": job.get("title", ""),
-            "profile_snapshot": safe_profile,
+            "profile_snapshot": dict(user_cfg),
         }
         save_filed_sites(sites)
     return sites
@@ -535,99 +542,7 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
 
 
 # ==========================================
-# 4. COMPANY REPLY EMAIL ALERT MONITOR (IMAP)
-# ==========================================
-
-def _decode_mime_str(raw_val: str) -> str:
-    if not raw_val:
-        return ""
-    parts = decode_header(raw_val)
-    decoded = []
-    for part, enc in parts:
-        if isinstance(part, bytes):
-            decoded.append(part.decode(enc or "utf-8", errors="replace"))
-        else:
-            decoded.append(str(part))
-    return "".join(decoded).strip()
-
-
-def _register_company_lookup(company_map: dict, company: str, title: str, apply_url: str, resume_file: str, is_applied: bool = False) -> None:
-    comp = (company or "").strip()
-    dom = extract_site_domain(apply_url or "")
-    entry = {
-        "company": comp,
-        "role_title": (title or "").strip(),
-        "jd_url": (apply_url or "").strip(),
-        "resume_file": (resume_file or "").strip(),
-        "is_applied": is_applied,
-    }
-    keys_to_add = []
-    if len(comp) >= 3:
-        keys_to_add.append(comp.lower())
-    if dom:
-        root_dom = dom.split(".")[0]
-        if len(root_dom) >= 3:
-            keys_to_add.append(root_dom.lower())
-    for k in keys_to_add:
-        existing = company_map.get(k)
-        if not existing or (entry["is_applied"] and not existing.get("is_applied")):
-            company_map[k] = entry
-
-
-def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
-    app_pwd = (user_cfg.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD", "")).strip()
-    imap_user = (user_cfg.get("email") or os.getenv("GMAIL_USER", "")).strip()
-    if not app_pwd or not imap_user:
-        return []
-    company_map: dict[str, dict] = {}
-    for j in jobs:
-        _register_company_lookup(company_map, j.get("company", ""), j.get("title", ""), j.get("applyUrl", ""), j.get("resumeFile", ""), bool(j.get("applied")))
-    for dom, info in load_filed_sites().items():
-        _register_company_lookup(company_map, info.get("company", ""), info.get("role_title", ""), info.get("jd_url", f"https://{dom}"), info.get("resume_used", ""), True)
-    if not company_map:
-        return []
-    alerts = []
-    try:
-        mail = imaplib.IMAP4_SSL("imap.gmail.com", 993)
-        mail.login(imap_user, app_pwd)
-        mail.select("INBOX")
-        status, msg_nums = mail.search(None, "ALL")
-        if status == "OK" and msg_nums[0]:
-            for num in reversed(msg_nums[0].split()[-50:]):
-                st, msg_data = mail.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")
-                if st != "OK" or not msg_data or not msg_data[0]:
-                    continue
-                msg = email.message_from_bytes(msg_data[0][1])
-                sender = _decode_mime_str(msg.get("From", ""))
-                subject = _decode_mime_str(msg.get("Subject", ""))
-                date_str = _decode_mime_str(msg.get("Date", ""))
-                msg_id = _decode_mime_str(msg.get("Message-ID", "")) or f"{sender}:{subject}"
-                haystack = f"{sender} {subject}".lower()
-                matched_info = next((info for key, info in company_map.items() if re.search(rf"\b{re.escape(key)}\b", haystack)), None)
-                if matched_info:
-                    res_file = matched_info.get("resume_file", "")
-                    alerts.append({
-                        "id": msg_id,
-                        "company": matched_info.get("company") or "Matched Employer",
-                        "role_title": matched_info.get("role_title", ""),
-                        "jd_url": matched_info.get("jd_url", ""),
-                        "resume_file": res_file,
-                        "resume_url": f"/resume/{urllib.parse.quote(res_file)}" if res_file else "",
-                        "from": sender,
-                        "subject": subject,
-                        "date": date_str[:25],
-                    })
-        mail.logout()
-    except Exception:
-        pass
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(EMAIL_ALERTS_FILE, "w", encoding="utf-8") as f:
-        json.dump(alerts, f, indent=2)
-    return alerts
-
-
-# ==========================================
-# 5. TOP 10 JOB SITES FETCHERS & SEARCH BUILDERS
+# 4. TOP 10 JOB SITES FETCHERS & SEARCH BUILDERS
 # ==========================================
 
 def clean(text: str) -> str:
@@ -676,13 +591,13 @@ def fetch_weworkremotely(_cfg: dict) -> list[dict]:
 
 
 def fetch_indeed_rss(cfg: dict) -> list[dict]:
-    role = urllib.parse.quote(cfg.get("target_role") or "Data Analyst")
-    loc = urllib.parse.quote(cfg.get("full_location") or "India")
+    role = urllib.parse.quote((cfg.get("target_role") or "Jobs").strip())
+    loc = urllib.parse.quote((cfg.get("full_location") or "India").strip())
     return _parse_rss(f"https://in.indeed.com/rss?q={role}&l={loc}", "Indeed", is_remote="remote" in loc.lower())
 
 
 def fetch_portal_search_card(site: dict, cfg: dict) -> list[dict]:
-    role = (cfg.get("target_role") or "Data Analyst Operations").strip()
+    role = (cfg.get("target_role") or "Jobs").strip()
     loc = (cfg.get("full_location") or "India").strip()
     role_slug = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "jobs"
     loc_slug = re.sub(r"[^a-z0-9]+", "-", loc.lower()).strip("-") or "india"
@@ -694,7 +609,6 @@ def fetch_portal_search_card(site: dict, cfg: dict) -> list[dict]:
         loc_slug=loc_slug,
     )
 
-    # Attempt live page extraction first; always fall back to a ready-to-launch targeted portal search card
     scraped = []
     try:
         scraped = ai_scrape_custom_url(search_url, cfg, source_override=site["name"].split(". ", 1)[-1], max_items=5)
@@ -704,20 +618,21 @@ def fetch_portal_search_card(site: dict, cfg: dict) -> list[dict]:
     if scraped:
         return scraped
 
+    label_role = role.title() if role.lower() != "jobs" else "Open Roles"
     return [{
-        "title": f"{role.title()} — Live Search on {site['name'].split('. ', 1)[-1]}",
+        "title": f"{label_role} — Live Search on {site['name'].split('. ', 1)[-1]}",
         "company": site["name"].split(". ", 1)[-1],
         "location": loc,
         "url": search_url,
         "source": site["name"].split(". ", 1)[-1],
-        "description": f"{site['desc']} Target query: {role} in {loc}.",
+        "description": f"{site['desc']} Target query: {label_role} in {loc}.",
         "is_remote": "remote" in loc.lower() or site["id"] == "weworkremotely",
         "is_portal_launcher": True,
     }]
 
 
 # ==========================================
-# 6. SCORING, RESUME MATCHING & CUSTOM SCRAPER
+# 5. SCORING, RESUME MATCHING & CUSTOM SCRAPER
 # ==========================================
 
 def _has_word(text: str, terms: list[str]) -> bool:
@@ -957,20 +872,18 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict, source_override: str =
 
 
 # ==========================================
-# 7. APP STATE & PARALLEL PIPELINE RUNNER
+# 6. APP STATE & PARALLEL PIPELINE RUNNER
 # ==========================================
 
 INITIAL_CFG = load_user_config()
 
 APP_STATE = {
-    "user_config": {k: v for k, v in INITIAL_CFG.items() if k != "gmail_app_password"},
-    "has_gmail_password": bool(INITIAL_CFG.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD")),
+    "user_config": dict(INITIAL_CFG),
     "available_resumes": list_user_resumes(INITIAL_CFG["resumes_dir"]),
     "top_sites": load_active_top_sites(),
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
     "jobs": [],
-    "email_alerts": [],
     "logs": [],
     "fetching_boards": False,
 }
@@ -1067,20 +980,8 @@ def fetch_selected_sites_worker() -> None:
     add_log(f"Ready: {len(formatted_list)} role(s) loaded across your selected Top-10 portals.")
 
 
-def email_monitor_loop() -> None:
-    while True:
-        time.sleep(300)
-        with STATE_LOCK:
-            jobs_snapshot = list(APP_STATE["jobs"])
-            cfg_now = dict(USER_CONFIG_INTERNAL)
-        alerts = check_company_email_replies(jobs_snapshot, cfg_now)
-        if alerts:
-            with STATE_LOCK:
-                APP_STATE["email_alerts"] = alerts
-
-
 # ==========================================
-# 8. UNIFIED MOBILE + PC PWA HTML UI
+# 7. UNIFIED MOBILE + PC PWA HTML UI
 # ==========================================
 
 DASHBOARD_HTML = r"""<!DOCTYPE html>
@@ -1115,15 +1016,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     header p { font-size: 0.82rem; color: var(--text-muted); }
     .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
 
-    .alert-banner { display: none; background: #fef2f2; border: 2px solid #ef4444; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; color: #7f1d1d; }
-    .alert-banner.visible { display: block; }
-    .alert-banner h3 { font-size: 0.95rem; font-weight: 800; margin-bottom: 6px; color: #b91c1c; }
-    .alert-item { font-size: 0.83rem; padding: 8px 0; border-top: 1px solid #fecaca; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-    .alert-links { display: flex; flex-wrap: wrap; gap: 6px; }
-    .alert-link-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 700; text-decoration: none; }
-    .alert-jd-btn { background: #1d4ed8; color: #fff; }
-    .alert-res-btn { background: #0f766e; color: #fff; }
-
     .card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 14px; }
     .card h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #0f172a; }
 
@@ -1139,7 +1031,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .meta-line strong { color: #0f172a; }
 
     .input-group { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-    input[type="text"], input[type="url"], input[type="email"], input[type="password"], select {
+    input[type="text"], input[type="url"], input[type="email"], select {
       padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.83rem; background: #fff; outline: none; flex: 1; min-width: 140px;
     }
 
@@ -1214,7 +1106,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <header>
     <div>
       <h1>JobHunter AI App (PC &amp; Mobile)</h1>
-      <p>Top 10 India &amp; Global Job Portals + Custom URLs &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Email Reply Alerts</p>
+      <p>Top 10 India &amp; Global Job Portals + Custom URLs &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Excel Tracker</p>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
   </header>
@@ -1247,10 +1139,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <label>LinkedIn URL</label>
         <input type="url" id="cfgLinkedin" placeholder="https://linkedin.com/in/yourprofile" />
       </div>
-      <div class="field-wrap">
-        <label>Gmail App Password (Optional Alerts)</label>
-        <input type="password" id="cfgGmailPwd" placeholder="16-char Google App Password" />
-      </div>
     </div>
     <div class="field-wrap">
       <label>Resumes Folder Path</label>
@@ -1265,12 +1153,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="meta-line" style="margin-top:6px; margin-bottom:0;">
       <strong>Detected Resumes:</strong> <span id="detectedResumesText">None yet</span>
     </div>
-  </section>
-
-  <!-- Company Email Reply Alert Banner -->
-  <section class="alert-banner" id="emailAlertBanner">
-    <h3>&#128233; Company Reply Alert! New Response(s) Detected in Your Inbox</h3>
-    <div id="emailAlertList"></div>
   </section>
 
   <div class="grid-panels">
@@ -1295,11 +1177,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- Right Card: Live Activity Log & Email Reply Monitor -->
+    <!-- Right Card: Live Activity Log & Auto-Fill Tool -->
     <section class="card">
-      <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
+      <h2>&#128232; Live Feed &amp; Form Auto-Fill Tool</h2>
       <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
-        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now</button>
         <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
       </div>
       <div class="log-box" id="activityLogs"></div>
@@ -1360,8 +1241,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  let state = { user_config: {}, available_resumes: [], top_sites: [], jobs: [], custom_sites: [], filed_sites: {}, email_alerts: [], logs: [], fetching_boards: false };
-  let lastAlertCount = 0;
+  let state = { user_config: {}, available_resumes: [], top_sites: [], jobs: [], custom_sites: [], filed_sites: {}, logs: [], fetching_boards: false };
   let configHydrated = false;
 
   window.addEventListener("pagehide", () => {
@@ -1395,18 +1275,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     return "javascript:" + code;
   }
 
-  function playAlertTone() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.25);
-    } catch {}
-  }
-
   async function fetchState() {
     const res = await fetch("/api/state");
     state = await res.json();
@@ -1424,9 +1292,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       document.getElementById("cfgLinkedin").value = cfg.linkedin || "";
       document.getElementById("cfgResumesDir").value = cfg.resumes_dir || "";
       document.getElementById("cfgRemoteOnly").checked = Boolean(cfg.remote_only);
-      if (state.has_gmail_password) {
-        document.getElementById("cfgGmailPwd").placeholder = "Saved (leave blank to keep existing)";
-      }
       configHydrated = true;
     }
 
@@ -1449,22 +1314,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       : "No PDF/DOCX files found yet — add resumes to the folder above and click Save.";
 
     document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
-
-    const alerts = state.email_alerts || [];
-    const alertBanner = document.getElementById("emailAlertBanner");
-    if (alerts.length > 0) {
-      alertBanner.classList.add("visible");
-      document.getElementById("emailAlertList").innerHTML = alerts.map(a => {
-        const rolePart = a.role_title ? ` &mdash; <strong>Role:</strong> ${esc(a.role_title)}` : "";
-        const jdLinkHtml = a.jd_url ? `<a href="${esc(a.jd_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-jd-btn">&#128279; Open JD</a>` : "";
-        const resLinkHtml = a.resume_url ? `<a href="${esc(a.resume_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-res-btn">&#128196; ${esc(a.resume_file)}</a>` : "";
-        return `<div class="alert-item"><div><strong>${esc(a.company)}</strong>${rolePart}<br/><em>${esc(a.subject)}</em></div><div class="alert-links">${jdLinkHtml}${resLinkHtml}</div></div>`;
-      }).join("");
-      if (alerts.length > lastAlertCount) playAlertTone();
-    } else {
-      alertBanner.classList.remove("visible");
-    }
-    lastAlertCount = alerts.length;
 
     const chipsEl = document.getElementById("siteChips");
     chipsEl.innerHTML = (state.custom_sites || []).map(s => `
@@ -1563,7 +1412,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       linkedin: document.getElementById("cfgLinkedin").value.trim(),
       remote_only: document.getElementById("cfgRemoteOnly").checked,
       resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
-      gmail_app_password: document.getElementById("cfgGmailPwd").value.trim(),
     };
     const res = await fetch("/api/save-config", {
       method: "POST",
@@ -1572,7 +1420,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     });
     const data = await res.json();
     if (data.ok) {
-      document.getElementById("cfgGmailPwd").value = "";
       configHydrated = false;
       await fetchState();
       showToast(`Saved! Found ${data.resume_count} resume(s) in folder.`);
@@ -1621,24 +1468,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     await fetch("/api/fetch-boards", { method: "POST" });
     showToast("Searching selected Top 10 portals...");
     fetchState();
-  });
-
-  document.getElementById("checkRepliesBtn").addEventListener("click", async () => {
-    const btn = document.getElementById("checkRepliesBtn");
-    btn.disabled = true;
-    btn.textContent = "Checking Inbox...";
-    try {
-      const res = await fetch("/api/check-replies", { method: "POST" });
-      const data = await res.json();
-      if (data.error) showToast(data.error);
-      else {
-        showToast(`Checked inbox: ${data.count} company reply alert(s).`);
-        await fetchState();
-      }
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = "&#128269; Check Company Email Replies Now";
-    }
   });
 
   document.getElementById("jobsBody").addEventListener("click", async (e) => {
@@ -1717,7 +1546,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
 
 # ==========================================
-# 9. HTTP SERVER, PWA MANIFEST & LAN MOBILE ACCESS
+# 8. HTTP SERVER, PWA MANIFEST & LAN MOBILE ACCESS
 # ==========================================
 
 def get_lan_ip() -> str:
@@ -1767,7 +1596,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
         elif self.path == "/sw.js":
             sw_code = (
-                "const CACHE_NAME = 'jobhunter-ai-v1';\n"
+                "const CACHE_NAME = 'jobhunter-ai-v2';\n"
                 "self.addEventListener('install', (e) => self.skipWaiting());\n"
                 "self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));\n"
                 "self.addEventListener('fetch', (e) => { if (e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); });\n"
@@ -1894,13 +1723,10 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 for k in ("name", "target_role", "email", "phone", "linkedin", "full_location", "preferred_regions", "remote_only", "resumes_dir"):
                     if k in data:
                         updated[k] = data[k]
-                if data.get("gmail_app_password"):
-                    updated["gmail_app_password"] = data["gmail_app_password"]
                 saved = save_user_config(updated)
                 USER_CONFIG_INTERNAL.clear()
                 USER_CONFIG_INTERNAL.update(saved)
-                APP_STATE["user_config"] = {k: v for k, v in saved.items() if k != "gmail_app_password"}
-                APP_STATE["has_gmail_password"] = bool(saved.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD"))
+                APP_STATE["user_config"] = dict(saved)
                 refresh_job_resumes_and_notes_locked()
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
                 res_count = len(APP_STATE["available_resumes"])
@@ -1959,18 +1785,6 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             self._send_json({"ok": True})
 
-        elif self.path == "/api/check-replies":
-            with STATE_LOCK:
-                cfg_now = dict(USER_CONFIG_INTERNAL)
-                jobs_snapshot = list(APP_STATE["jobs"])
-            if not (cfg_now.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD", "").strip()):
-                self._send_json({"error": "Enter your Email and Gmail App Password above to check replies."})
-                return
-            alerts = check_company_email_replies(jobs_snapshot, cfg_now)
-            with STATE_LOCK:
-                APP_STATE["email_alerts"] = alerts
-            self._send_json({"ok": True, "count": len(alerts)})
-
         elif self.path == "/api/sync-excel":
             with STATE_LOCK:
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
@@ -2013,8 +1827,6 @@ def main():
 
     if "--no-autofetch" not in sys.argv:
         threading.Thread(target=fetch_selected_sites_worker, daemon=True).start()
-
-    threading.Thread(target=email_monitor_loop, daemon=True).start()
 
     port = int(os.getenv("PORT", "8000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), JobHunterAppHandler)
