@@ -1957,10 +1957,28 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    os.makedirs(USER_CONFIG_INTERNAL["resumes_dir"], exist_ok=True)
-    APP_STATE["filed_sites"] = load_filed_sites()
-    APP_STATE["custom_sites"] = load_saved_custom_sites()
-    previously_applied = load_applied_history()
+    def auto_crop_white_border_icons() -> None:
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        return
+    for size in (192, 512):
+        path = os.path.join(APP_DIR, f"icon-{size}.png")
+        if not os.path.exists(path):
+            continue
+        try:
+            im = Image.open(path).convert("RGBA")
+            bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+            diff = ImageChops.difference(im, bg).convert("L").point(lambda p: 255 if p > 18 else 0)
+            bbox = diff.getbbox()
+            if bbox:
+                cropped = im.crop(bbox)
+                side = max(cropped.width, cropped.height)
+                square = Image.new("RGBA", (side, side), (255, 255, 255, 255))
+                square.paste(cropped, ((side - cropped.width) // 2, (side - cropped.height) // 2), cropped)
+                square.resize((size, size), Image.Resampling.LANCZOS).save(path, "PNG")
+        except Exception:
+            pass
 
     # Pre-warm PNG cache at startup so PWABuilder icon/screenshot requests return in <1ms
     for w, h in ((192, 192), (512, 512), (1280, 720), (540, 720)):
