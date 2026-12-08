@@ -1031,7 +1031,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
     .brand-row { display: flex; align-items: center; gap: 16px; }
-    .brand-logo { height: 145px; width: auto; max-width: 260px; border-radius: 14px; object-fit: contain; background: #fff; padding: 4px; box-shadow: 0 4px 14px rgba(15,23,42,0.16); flex-shrink: 0; }
+    .brand-logo-wrap { width: 220px; height: 120px; border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 4px 14px rgba(15,23,42,0.16); flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .brand-logo { width: 100%; height: 100%; object-fit: cover; transform: scale(1.78); transform-origin: center; }
     header h1 { font-size: 1.85rem; font-weight: 900; color: #0f172a; letter-spacing: -0.02em; }
     header p { font-size: 1.08rem; font-weight: 800; color: #0f172a; line-height: 1.35; margin-top: 4px; max-width: 680px; }
     .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
@@ -1126,7 +1127,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <div class="container">
   <header>
     <div class="brand-row">
-      <img src="/icon-192.png" alt="JobHunter AI Logo" class="brand-logo" />
+      <div class="brand-logo-wrap">
+        <img src="/icon-192.png" alt="JobHunter AI Logo" class="brand-logo" />
+      </div>
       <div>
         <h1>JobHunter AI</h1>
         <p><strong>TIRED OF JOB SEARCHING? TRY THIS APP. A QUICK, EFFORTLESS WAY TO APPLY, AUTO-FILL, CHECK, AND TRACK-ALL IN ONE APP!! SAVES TIME AND EFFORT</strong></p>
@@ -1956,8 +1959,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
         pass
 
 
-def main():
-    def auto_crop_white_border_icons() -> None:
+def auto_crop_white_border_icons() -> None:
     try:
         from PIL import Image, ImageChops
     except ImportError:
@@ -1980,11 +1982,16 @@ def main():
         except Exception:
             pass
 
+
+def main():
+    auto_crop_white_border_icons()
+
     # Pre-warm PNG cache at startup so PWABuilder icon/screenshot requests return in <1ms
     for w, h in ((192, 192), (512, 512), (1280, 720), (540, 720)):
         JobHunterAppHandler._make_png_bytes(w, h)
 
     add_log("JobHunter AI App ready with Top 10 Job Portals + Custom Site Scraper.")
+    previously_applied = load_applied_history()
 
     for site in list(APP_STATE["custom_sites"]):
         try:
