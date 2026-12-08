@@ -1643,7 +1643,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 "id": "/",
                 "name": "JobHunter AI",
                 "short_name": "JobHunter AI",
-                "description": "Smart job discovery, auto-matched resumes, 1-click form fill, and application tracking.",
+                "description": "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.",
                 "start_url": "/",
                 "scope": "/",
                 "display": "standalone",
@@ -1662,7 +1662,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
         elif self.path in ("/icon-512.png", "/icon-192.png"):
             size = 192 if "192" in self.path else 512
-            icon_bytes = open(ICON_FILE, "rb").read() if (os.path.exists(ICON_FILE) and size == 512) else self._make_png_bytes(size, size)
+            icon_bytes = self._make_png_bytes(size, size)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(icon_bytes)))
