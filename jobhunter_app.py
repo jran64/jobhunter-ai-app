@@ -44,7 +44,7 @@ CUSTOM_SITES_FILE = os.path.join(DATA_DIR, "custom_sites.json")
 ACTIVE_TOP_SITES_FILE = os.path.join(DATA_DIR, "active_top_sites.json")
 EXCEL_TRACKER_FILE = os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx")
 ASSETLINKS_FILE = os.path.join(DATA_DIR, "assetlinks.json")
-ICON_FILE = os.path.join(DATA_DIR, "icon-512.png")
+ICON_FILE = os.path.join(APP_DIR, "icon-512.png")
 
 
 def load_local_env(env_path: str) -> None:
