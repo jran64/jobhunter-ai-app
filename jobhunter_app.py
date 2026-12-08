@@ -1132,7 +1132,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
       <div>
         <h1>JobHunter AI</h1>
-        <p><strong>Stop Searching, Start Landing. Job Hunting Just Got a Speed Upgrade. Your Entire Job Hunt on Autopilot--Auto-fill, apply, and track your dream job in seconds—all in one place! </strong></p>
+        <p>Stop Searching, Start Landing. Job Hunting Just Got a Speed Upgrade. Your Entire Job Hunt on Autopilot—Auto-fill, apply, and track your dream job in seconds—all in one place!</p>
       </div>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
