@@ -9,7 +9,9 @@ import socket
 import sys
 import threading
 import time
+import struct
 import urllib.parse
+import zlib
 import webbrowser
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
