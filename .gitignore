@@ -1,0 +1,11 @@
+jobhunter_data/
+*.xlsx
+*.pdf
+*.docx
+*.env
+__pycache__/
+build/
+dist/
+*.spec
+release_package/
+*.zip
