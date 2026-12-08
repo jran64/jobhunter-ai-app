@@ -1601,7 +1601,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <h1>JobHunter AI App (PC &amp; Mobile)</h1>
       <p>AI Custom Site Scraper &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Email Reply Alerts</p>
     </div>
-    <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-blue" id="openWizardBtn" type="button">&#129517; Setup Guide</button>
+      <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
+    </div>
   </header>
 
   <!-- User Profile & Resumes Folder Settings -->
@@ -2118,6 +2121,144 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     await fetchState();
   })();
 </script>
+  <!-- Interactive Setup Guide Pop-Up Wizard -->
+  <div class="modal-backdrop" id="setupWizardModal" style="z-index:70;">
+    <div class="modal-box" style="max-width:600px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 id="wizTitle" style="font-size:1.05rem;color:#0f172a;">&#128075; Welcome to JobHunter AI — Step 1 of 3</h3>
+        <span class="status-pill" id="wizStepPill">Profile Setup</span>
+      </div>
+      <p id="wizDesc" style="font-size:0.83rem;color:#475569;margin-bottom:12px;">
+        Enter your basic details below so the app can auto-draft tailored cover notes and pre-fill job application forms for you.
+      </p>
+
+      <div id="wizStep1">
+        <div class="profile-grid">
+          <div class="field-wrap">
+            <label>Full Name *</label>
+            <input type="text" id="wizName" placeholder="e.g. Rajashekhar J" />
+          </div>
+          <div class="field-wrap">
+            <label>Email Address * (For Cover Notes &amp; Alerts)</label>
+            <input type="email" id="wizEmail" placeholder="e.g. you@gmail.com" />
+          </div>
+          <div class="field-wrap">
+            <label>Phone Number (For Auto-Fill)</label>
+            <input type="text" id="wizPhone" placeholder="e.g. +91 98765 43210" />
+          </div>
+          <div class="field-wrap">
+            <label>LinkedIn URL (Optional)</label>
+            <input type="url" id="wizLinkedin" placeholder="https://linkedin.com/in/yourprofile" />
+          </div>
+          <div class="field-wrap">
+            <label>Current Location *</label>
+            <input type="text" id="wizLocation" placeholder="e.g. Secunderabad, India or Remote" />
+          </div>
+          <div class="field-wrap">
+            <label>Preferred Regions (+10 Rank Bonus)</label>
+            <input type="text" id="wizRegions" placeholder="e.g. India, APAC, Global, Remote" />
+          </div>
+        </div>
+      </div>
+
+      <div id="wizStep2" style="display:none;">
+        <div class="field-wrap" style="margin-bottom:10px;">
+          <label>Resumes Folder Path (PDF or DOCX)</label>
+          <input type="text" id="wizResumesDir" placeholder="Folder containing your resumes" />
+          <span style="font-size:0.75rem;color:#64748b;">Tip: Name files with role keywords (e.g. <code>Data_Analyst_Resume.pdf</code>, <code>PowerBI_Resume.pdf</code>) for automatic role matching.</span>
+        </div>
+        <div class="field-wrap">
+          <label>Gmail App Password (Optional — For Company Reply Alerts)</label>
+          <input type="password" id="wizGmailPwd" placeholder="16-char Google App Password (leave blank to skip)" />
+          <span style="font-size:0.75rem;color:#64748b;">Used only via read-only IMAP to alert you when a company you applied to replies.</span>
+        </div>
+      </div>
+
+      <div id="wizStep3" style="display:none;font-size:0.83rem;color:#1e293b;">
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;margin-bottom:8px;">
+          <strong>1. Live Job Fetching:</strong> Click <em>Fetch All 14 Live Boards</em> to pull and score 75%+ matching remote roles.<br/>
+          <strong>2. AI Custom Scraper:</strong> Paste any company career URL (Ashby, Greenhouse, Lever, etc.) to scrape &amp; score roles.<br/>
+          <strong>3. 1-Click Auto-Fill:</strong> Drag <em>Form Auto-Fill Bookmarklet</em> to your Chrome bookmarks bar to auto-fill portals.<br/>
+          <strong>4. Excel Tracker:</strong> Every application automatically logs to <code>applied_jobs_tracker.xlsx</code> with bulleted JD highlights.
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:8px;">
+        <button class="btn btn-outline" id="wizSkipBtn" type="button">Close</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-outline" id="wizBackBtn" type="button" style="display:none;">&larr; Back</button>
+          <button class="btn btn-blue" id="wizNextBtn" type="button">Next &rarr;</button>
+          <button class="btn btn-green" id="wizFinishBtn" type="button" style="display:none;">&#128640; Save &amp; Fetch Live Jobs</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    let wizStep = 1;
+    function openSetupWizard(step = 1) {
+      const cfg = state.user_config || {};
+      document.getElementById("wizName").value = document.getElementById("cfgName").value || cfg.name || "";
+      document.getElementById("wizEmail").value = document.getElementById("cfgEmail").value || cfg.email || "";
+      document.getElementById("wizPhone").value = document.getElementById("cfgPhone").value || cfg.phone || "";
+      document.getElementById("wizLinkedin").value = document.getElementById("cfgLinkedin").value || cfg.linkedin || "";
+      document.getElementById("wizLocation").value = document.getElementById("cfgLocation").value || cfg.full_location || "";
+      document.getElementById("wizRegions").value = document.getElementById("cfgRegions").value || cfg.preferred_regions || "";
+      document.getElementById("wizResumesDir").value = document.getElementById("cfgResumesDir").value || cfg.resumes_dir || "";
+      setWizardStep(step);
+      document.getElementById("setupWizardModal").classList.add("open");
+    }
+    function setWizardStep(step) {
+      wizStep = step;
+      document.getElementById("wizStep1").style.display = step === 1 ? "block" : "none";
+      document.getElementById("wizStep2").style.display = step === 2 ? "block" : "none";
+      document.getElementById("wizStep3").style.display = step === 3 ? "block" : "none";
+      document.getElementById("wizBackBtn").style.display = step > 1 ? "inline-flex" : "none";
+      document.getElementById("wizNextBtn").style.display = step < 3 ? "inline-flex" : "none";
+      document.getElementById("wizFinishBtn").style.display = step === 3 ? "inline-flex" : "none";
+      const titles = {
+        1: ["&#128075; Welcome to JobHunter AI — Step 1 of 3", "Profile Setup", "Enter your personal details so cover notes and application auto-fill populate automatically."],
+        2: ["&#128194; Resumes &amp; Inbox Alerts — Step 2 of 3", "Resumes &amp; Alerts", "Confirm your resumes folder and optional Gmail App Password for employer reply alerts."],
+        3: ["&#127919; How to Use Your Dashboard — Step 3 of 3", "Quick Tour", "Review the key tools below, then click Save &amp; Fetch Live Jobs to start your first scan."]
+      };
+      document.getElementById("wizTitle").innerHTML = titles[step][0];
+      document.getElementById("wizStepPill").textContent = titles[step][1];
+      document.getElementById("wizDesc").innerHTML = titles[step][2];
+    }
+    document.getElementById("openWizardBtn").addEventListener("click", () => openSetupWizard(1));
+    document.getElementById("wizSkipBtn").addEventListener("click", () => {
+      localStorage.setItem("jh_wizard_seen", "1");
+      document.getElementById("setupWizardModal").classList.remove("open");
+    });
+    document.getElementById("wizBackBtn").addEventListener("click", () => setWizardStep(Math.max(1, wizStep - 1)));
+    document.getElementById("wizNextBtn").addEventListener("click", () => {
+      if (wizStep === 1 && !document.getElementById("wizName").value.trim()) {
+        showToast("Please enter your Full Name to personalize cover notes.");
+        return;
+      }
+      setWizardStep(Math.min(3, wizStep + 1));
+    });
+    document.getElementById("wizFinishBtn").addEventListener("click", async () => {
+      document.getElementById("cfgName").value = document.getElementById("wizName").value.trim();
+      document.getElementById("cfgEmail").value = document.getElementById("wizEmail").value.trim();
+      document.getElementById("cfgPhone").value = document.getElementById("wizPhone").value.trim();
+      document.getElementById("cfgLinkedin").value = document.getElementById("wizLinkedin").value.trim();
+      document.getElementById("cfgLocation").value = document.getElementById("wizLocation").value.trim();
+      document.getElementById("cfgRegions").value = document.getElementById("wizRegions").value.trim();
+      document.getElementById("cfgResumesDir").value = document.getElementById("wizResumesDir").value.trim();
+      const pwd = document.getElementById("wizGmailPwd").value.trim();
+      if (pwd) document.getElementById("cfgGmailPwd").value = pwd;
+      localStorage.setItem("jh_wizard_seen", "1");
+      document.getElementById("setupWizardModal").classList.remove("open");
+      document.getElementById("saveConfigBtn").click();
+      setTimeout(() => document.getElementById("fetchBoardsBtn").click(), 600);
+    });
+    setTimeout(() => {
+      const cfg = state.user_config || {};
+      if (!cfg.name && !localStorage.getItem("jh_wizard_seen")) {
+        openSetupWizard(1);
+      }
+    }, 900);
+  </script>
 </body>
 </html>"""
 
