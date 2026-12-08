@@ -6,14 +6,14 @@ import json
 import os
 import re
 import socket
+import struct
 import sys
 import threading
 import time
-import struct
 import urllib.parse
-import zlib
 import webbrowser
 import xml.etree.ElementTree as ET
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from email.header import decode_header
@@ -2165,48 +2165,51 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             self.wfile.write(page)
 
         elif self.path == "/manifest.json":
-         self._send_json({
-             "name": "JobHunter AI App",
-             "short_name": "JobHunter AI",
-             "description": "AI-powered remote job matcher, resume selector, and application tracker.",
-             "start_url": "/",
-             "display": "standalone",
-             "background_color": "#f4f6f9",
-             "theme_color": "#0f172a",
-             "icons": [
-                 {
-                     "src": "/icon-192.png",
-                     "sizes": "192x192",
-                     "type": "image/png",
-                     "purpose": "any",
-                 },
-                 {
-                     "src": "/icon-512.png",
-                     "sizes": "512x512",
-                     "type": "image/png",
-                     "purpose": "any",
-                 },
-             ],
-         })
+            self._send_json({
+                "name": "JobHunter AI App",
+                "short_name": "JobHunter AI",
+                "description": "AI-powered remote job matcher, resume selector, and application tracker.",
+                "start_url": "/",
+                "display": "standalone",
+                "background_color": "#f4f6f9",
+                "theme_color": "#0f172a",
+                "icons": [
+                    {
+                        "src": "/icon-192.png",
+                        "sizes": "192x192",
+                        "type": "image/png",
+                        "purpose": "any",
+                    },
+                    {
+                        "src": "/icon-512.png",
+                        "sizes": "512x512",
+                        "type": "image/png",
+                        "purpose": "any",
+                    },
+                ],
+            })
 
         elif self.path in ("/icon-512.png", "/icon-192.png"):
-         size = 192 if "192" in self.path else 512
-         if os.path.exists(ICON_FILE) and size == 512:
-             with open(ICON_FILE, "rb") as f:
-                 icon_bytes = f.read()
-         else:
-             def _png_chunk(tag: bytes, data: bytes) -> bytes:
-                 return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-             raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * size) for _ in range(size))
-             ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
-             icon_bytes = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9)) + _png_chunk(b"IEND", b"")
-         self.send_response(200)
-         self.send_header("Content-Type", "image/png")
-         self.send_header("Content-Length", str(len(icon_bytes)))
-         self.end_headers()
-         self.wfile.write(icon_bytes)
+            size = 192 if "192" in self.path else 512
+            if os.path.exists(ICON_FILE) and size == 512:
+                with open(ICON_FILE, "rb") as f:
+                    icon_bytes = f.read()
             else:
-                self.send_error(404)
+                def _png_chunk(tag: bytes, data: bytes) -> bytes:
+                    return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+                raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * size) for _ in range(size))
+                ihdr = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
+                icon_bytes = (
+                    b"\x89PNG\r\n\x1a\n"
+                    + _png_chunk(b"IHDR", ihdr)
+                    + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9))
+                    + _png_chunk(b"IEND", b"")
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(icon_bytes)))
+            self.end_headers()
+            self.wfile.write(icon_bytes)
 
         elif self.path == "/privacy":
             policy_html = (
