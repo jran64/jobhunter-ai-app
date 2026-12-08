@@ -1105,8 +1105,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <div class="container">
   <header>
     <div>
-      <h1>JobHunter AI App (PC &amp; Mobile)</h1>
-      <p>Top 10 India &amp; Global Job Portals + Custom URLs &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Excel Tracker</p>
+      <h1>JobHunter AI</h1>
+      <p>Smart job discovery, auto-matched resumes, 1-click form fill, and application tracking.</p>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
   </header>
@@ -1580,9 +1580,39 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
     def _make_png_bytes(width: int, height: int) -> bytes:
         def _png_chunk(tag: bytes, data: bytes) -> bytes:
             return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-        raw_rows = b"".join(b"\x00" + (b"\x1d\x4e\xd8" * width) for _ in range(height))
+        cx, cy = width / 2.0, height / 2.0
+        box_hw, box_hh = width * 0.44, height * 0.44
+        cr = min(width, height) * 0.14
+        glyphs = {"J": ["00111","00010","00010","00010","10010","10010","01100"], "H": ["10001","10001","10001","11111","10001","10001","10001"]}
+        sc = max(2, int(min(width, height) * 0.042))
+        gw, gh, gap = 5 * sc, 7 * sc, int(sc * 1.4)
+        tw = gw * 2 + gap
+        sx, sy = int(cx - tw / 2), int(cy - gh / 2 + min(width, height) * 0.02)
+        rows = bytearray()
+        for y in range(height):
+            rows.append(0)
+            dy = abs(y - cy)
+            for x in range(width):
+                dx = abs(x - cx)
+                qx, qy = dx - (box_hw - cr), dy - (box_hh - cr)
+                dist = (max(qx, 0.0)**2 + max(qy, 0.0)**2)**0.5 + min(max(qx, qy), 0.0) - cr
+                if dist > 0:
+                    r, g, b = 244, 246, 249
+                elif dist > -min(width, height) * 0.02:
+                    r, g, b = 59, 130, 246
+                else:
+                    t = y / float(max(1, height))
+                    r, g, b = int(15 + t * 15), int(23 + t * 35), int(42 + t * 96)
+                    hx, hy = abs(x - cx), y - (sy - sc * 2.3)
+                    if hx < sc * 2.4 and 0 <= hy <= sc * 1.6 and (hx > sc * 1.5 or hy < sc * 0.65):
+                        r, g, b = 96, 165, 250
+                    for idx, ch in enumerate(("J", "H")):
+                        gx0 = sx + idx * (gw + gap)
+                        if gx0 <= x < gx0 + gw and sy <= y < sy + gh and glyphs[ch][(y - sy) // sc][(x - gx0) // sc] == "1":
+                            r, g, b = 255, 255, 255
+                rows.extend((r, g, b))
         ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
-        return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(raw_rows, 9)) + _png_chunk(b"IEND", b"")
+        return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _png_chunk(b"IEND", b"")
 
     def do_GET(self):
         if self.path == "/" or self.path.startswith("/?"):
@@ -1611,9 +1641,9 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
         elif self.path == "/manifest.json":
             self._send_json({
                 "id": "/",
-                "name": "JobHunter AI App",
+                "name": "JobHunter AI",
                 "short_name": "JobHunter AI",
-                "description": "AI-powered job matcher, resume selector, and application tracker across Top 10 portals.",
+                "description": "Smart job discovery, auto-matched resumes, 1-click form fill, and application tracking.",
                 "start_url": "/",
                 "scope": "/",
                 "display": "standalone",
