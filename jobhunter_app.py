@@ -1031,7 +1031,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
     .brand-row { display: flex; align-items: center; gap: 16px; }
-    .brand-logo { width: 92px; height: 92px; border-radius: 16px; object-fit: cover; box-shadow: 0 4px 14px rgba(15,23,42,0.18); flex-shrink: 0; }
+    .brand-logo { height: 145px; width: auto; max-width: 260px; border-radius: 14px; object-fit: contain; background: #fff; padding: 4px; box-shadow: 0 4px 14px rgba(15,23,42,0.16); flex-shrink: 0; }
     header h1 { font-size: 1.85rem; font-weight: 900; color: #0f172a; letter-spacing: -0.02em; }
     header p { font-size: 1.08rem; font-weight: 800; color: #0f172a; line-height: 1.35; margin-top: 4px; max-width: 680px; }
     .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
@@ -1129,7 +1129,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <img src="/icon-192.png" alt="JobHunter AI Logo" class="brand-logo" />
       <div>
         <h1>JobHunter AI</h1>
-        <p><strong>Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one app.</strong></p>
+        <p><strong>TIRED OF JOB SEARCHING? TRY THIS APP. A QUICK, EFFORTLESS WAY TO APPLY, AUTO-FILL, CHECK, AND TRACK-ALL IN ONE APP!! SAVES TIME AND EFFORT</strong></p>
       </div>
     </div>
     <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
