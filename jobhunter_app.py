@@ -997,8 +997,32 @@ def fetch_selected_sites_worker() -> None:
 
 
 # ==========================================
-# 7. UNIFIED MOBILE + PC PWA HTML UI
+# 7. OFFLINE PAGE & UNIFIED MOBILE + PC PWA HTML UI
 # ==========================================
+
+OFFLINE_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Offline — JobHunter AI</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f9; color: #0f172a; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+    .card { max-width: 420px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 28px 22px; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08); }
+    h1 { font-size: 1.35rem; margin-bottom: 10px; }
+    p { font-size: 0.92rem; color: #475569; margin-bottom: 20px; line-height: 1.5; }
+    button { background: #2563eb; color: #ffffff; border: none; border-radius: 8px; padding: 10px 18px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>You are offline</h1>
+    <p>JobHunter AI needs an active connection to search job boards, auto-fill forms, or sync updates. Reconnect and try again.</p>
+    <button type="button" onclick="window.location.reload()">Retry Connection</button>
+  </div>
+</body>
+</html>"""
 
 DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -1696,12 +1720,36 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
 
+        elif self.path == "/offline.html":
+            offline_bytes = OFFLINE_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            self.send_header("Content-Length", str(len(offline_bytes)))
+            self.end_headers()
+            self.wfile.write(offline_bytes)
+
         elif self.path == "/sw.js":
             sw_code = (
-                "const CACHE_NAME = 'jobhunter-ai-v3';\n"
-                "self.addEventListener('install', (e) => self.skipWaiting());\n"
+                "const CACHE_NAME = 'jobhunter-ai-v4';\n"
+                "self.addEventListener('install', (e) => {\n"
+                "  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(['/offline.html'])));\n"
+                "  self.skipWaiting();\n"
+                "});\n"
                 "self.addEventListener('activate', (e) => e.waitUntil(clients.claim()));\n"
-                "self.addEventListener('fetch', (e) => { if (e.request.method === 'GET') e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); });\n"
+                "self.addEventListener('fetch', (e) => {\n"
+                "  if (e.request.method !== 'GET') return;\n"
+                "  e.respondWith(\n"
+                "    fetch(e.request).catch(async () => {\n"
+                "      const cached = await caches.match(e.request);\n"
+                "      if (cached) return cached;\n"
+                "      if (e.request.mode === 'navigate') {\n"
+                "        return (await caches.match('/offline.html')) || Response.error();\n"
+                "      }\n"
+                "      return Response.error();\n"
+                "    })\n"
+                "  );\n"
+                "});\n"
             ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript; charset=utf-8")
@@ -1718,6 +1766,9 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     "name": "JobHunter AI",
                     "short_name": "JobHunter AI",
                     "description": APP_CATCHPHRASE,
+                    "lang": "en",
+                    "dir": "ltr",
+                    "categories": ["productivity", "business"],
                     "start_url": "/",
                     "scope": "/",
                     "display": "standalone",
@@ -1727,6 +1778,20 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     "icons": [
                         {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
                         {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                    ],
+                    "shortcuts": [
+                        {
+                            "name": "Download Tracker",
+                            "short_name": "Tracker",
+                            "url": "/api/download-excel",
+                            "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}],
+                        },
+                        {
+                            "name": "Privacy Policy",
+                            "short_name": "Privacy",
+                            "url": "/privacy",
+                            "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}],
+                        },
                     ],
                     "screenshots": [
                         {"src": "/screenshot-wide.png", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "JobHunter AI Desktop Dashboard"},
