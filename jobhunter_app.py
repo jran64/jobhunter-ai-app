@@ -1691,8 +1691,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .container { max-width: 1200px; margin: 0 auto; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
     .brand-left { display: flex; align-items: center; gap: 12px; flex: 1 1 520px; }
-    .logo-frame { width: 64px; height: 64px; border-radius: 14px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; }
-    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.06); }
+    .logo-frame { width: 68px; height: 68px; border-radius: 14px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; }
+    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.18); }
     header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
     header p { font-size: 0.82rem; color: var(--text-muted); }
     .header-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -1778,11 +1778,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
     .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 245px; }
-    .btn-resume { background: var(--teal-resume); color: #fff; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: block; transition: background 0.15s; }
+    .btn-resume { background: var(--teal-resume); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; transition: background 0.15s; }
     .btn-resume:hover { background: var(--teal-resume-hover); }
     .btn-resume.missing { background: #64748b; }
     .prep-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .btn-mini { padding: 5px 8px; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; }
+    .btn-mini { padding: 5px 8px; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; display: inline-flex; align-items: center; gap: 4px; }
     .btn-mini:hover { background: #f1f5f9; }
     .btn-mini.indigo { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
     .btn-mini.indigo:hover { background: #e0e7ff; }
@@ -2162,9 +2162,13 @@ function renderAll() {
     const autoFillPromptBtn = j.previouslyFiledSite
       ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
       : "";
-    const resumeBtnHtml = j.resumeFile
-      ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume">&#128196; Resume Uploaded: ${esc(j.resumeFile)}</a>`
-      : `<span class="btn-resume missing">&#9888;&#65039; Resume Uploaded: None in Folder</span>`;
+    const resumeLabel = j.resumeFile ? `Resume Uploaded: ${esc(j.resumeFile)}` : "Resume Uploaded: None in Folder";
+    const resumeBtnHtml = `
+      <button type="button" data-action="pro-resume" data-id="${esc(j.id)}" class="btn-resume ${j.resumeFile ? "" : "missing"}">
+        <span>&#128196; ${resumeLabel}</span>
+        <span class="pro-badge">PRO</span>
+      </button>
+    `;
 
     return `
       <tr class="${j.applied ? "row-applied" : ""}">
@@ -2191,14 +2195,14 @@ function renderAll() {
           <div class="actions-stack">
             ${resumeBtnHtml}
             <div class="prep-row">
-              <button class="btn-mini" data-action="jd" data-id="${esc(j.id)}">&#128196; JD</button>
-              <button class="btn-mini indigo" data-action="interview-prep" data-id="${esc(j.id)}">&#127919; Interview Prep</button>
-              <button class="btn-mini emerald" data-action="mock-test" data-id="${esc(j.id)}">&#128221; Mock Test to Crack</button>
+              <button type="button" class="btn-mini" data-action="jd" data-id="${esc(j.id)}">&#128196; JD <span class="pro-badge">PRO</span></button>
+              <button type="button" class="btn-mini indigo" data-action="interview-prep" data-id="${esc(j.id)}">&#127919; Interview Prep <span class="pro-badge">PRO</span></button>
+              <button type="button" class="btn-mini emerald" data-action="mock-test" data-id="${esc(j.id)}">&#128221; Mock Test to Crack <span class="pro-badge">PRO</span></button>
             </div>
             ${autoFillPromptBtn}
             <div class="action-row">
-              <button class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
-              <button class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}">
+              <button type="button" class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
+              <button type="button" class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}">
                 ${j.applied ? "Applied ✓" : "Apply"}
               </button>
             </div>
@@ -2335,33 +2339,24 @@ tbody.addEventListener("click", async (e) => {
   if (!job) return;
   const cfg = state.user_config || {};
 
-  if (btn.dataset.action === "jd") {
-    document.getElementById("modalTitle").textContent = `Job Description — ${job.title} (${job.company})`;
-    document.getElementById("modalBody").textContent =
-      `Resume Uploaded: ${job.resumeFile || "None in folder"}\nJD Link: ${job.applyUrl || "N/A"}\n\n${job.description || "No description text available."}`;
-    document.getElementById("infoModal").classList.add("open");
+  if (btn.dataset.action === "pro-resume") {
+    openUpgradeModal("Resume Uploaded");
+    return;
   }
 
-  if (btn.dataset.action === "interview-prep" || btn.dataset.action === "mock-test") {
-    const mode = btn.dataset.action === "mock-test" ? "mock_test" : "interview";
-    const origText = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "Generating...";
-    try {
-      const res = await fetch("/api/job-prep", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: job.id, mode })
-      });
-      const data = await res.json();
-      document.getElementById("modalTitle").textContent =
-        `${mode === "mock_test" ? "Mock Test to Crack" : "Interview Prep"} — ${job.title}`;
-      document.getElementById("modalBody").textContent = data.content || data.error || "Unable to generate content.";
-      document.getElementById("infoModal").classList.add("open");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = origText;
-    }
+  if (btn.dataset.action === "jd") {
+    openUpgradeModal("JD");
+    return;
+  }
+
+  if (btn.dataset.action === "interview-prep") {
+    openUpgradeModal("Interview Prep");
+    return;
+  }
+
+  if (btn.dataset.action === "mock-test") {
+    openUpgradeModal("Mock Test to Crack");
+    return;
   }
 
   if (btn.dataset.action === "note") {
