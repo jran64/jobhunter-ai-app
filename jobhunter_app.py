@@ -86,6 +86,11 @@ def load_local_env(env_path: str) -> None:
 load_local_env(os.path.join(DATA_DIR, ".env"))
 load_local_env(os.path.join(APP_DIR, ".env"))
 
+PAYPAL_UPGRADE_URL = (
+    os.getenv("PAYPAL_UPGRADE_URL", "").strip()
+    or "https://www.paypal.com/paypalme/jobhunterai"
+)
+
 
 DEFAULT_USER_CONFIG = {
     "name": "",
@@ -186,10 +191,10 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Profile &amp; Auto-Fill Data:</strong> Name, email, phone, LinkedIn URL, location, and auto-fill snippets you configure for job applications.</li>
       <li><strong>Resumes &amp; Tracker Records:</strong> Resumes in your configured folder, application history, saved auto-fill sites, and tracker logs.</li>
       <li><strong>Optional Inbox Reply Alerts:</strong> When environment credentials are configured for inbox checks, message headers are inspected to match replies against tracked companies and roles.</li>
-      <li><strong>Optional AI Custom Scraper:</strong> If an AI API key is configured for custom career URL extraction, extracted job text is sent to generate structured job listings.</li>
+      <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Optional Pro tools and paid upgrades, where enabled, follow applicable store or provider terms.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Optional Pro upgrades are processed via PayPal and delivered upon confirmation.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
   </main>
@@ -579,6 +584,80 @@ def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
         if os.path.exists(candidate):
             return candidate
     return ""
+
+
+def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 2500) -> str:
+    path = resolve_resume_path(resume_file, resumes_dir)
+    if not path or not os.path.isfile(path):
+        return f"Resume filename: {resume_file or 'Not uploaded yet'}"
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(max_chars * 4)
+        text = re.sub(r"[^\x20-\x7E\n\r\t]+", " ", raw.decode("utf-8", errors="ignore"))
+        text = re.sub(r"\s+", " ", text).strip()
+        return text[:max_chars] if text else f"Resume file on disk: {resume_file}"
+    except Exception:
+        return f"Resume file on disk: {resume_file}"
+
+
+def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
+    title = job.get("title", "Target Role")
+    company = job.get("company", "Target Company")
+    jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
+    resume_file = job.get("resumeFile") or "No resume file uploaded"
+    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
+    matched = [s.get("name", "") for s in (job.get("matchedSkills") or []) if s.get("name")]
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if genai and api_key:
+        try:
+            client = genai.Client(api_key=api_key)
+            if mode == "mock_test":
+                prompt = (
+                    f"Create a targeted 8-question Mock Test to crack the '{title}' role at '{company}'.\n"
+                    f"Base every question directly on this Job Description and the candidate's Resume ({resume_file}).\n"
+                    f"Include 5 multiple-choice/scenario questions and 3 practical problem-solving questions, followed by an Answer Key & brief rationale.\n\n"
+                    f"JOB DESCRIPTION:\n{jd_text[:3000]}\n\nRESUME CONTEXT:\n{resume_excerpt[:2000]}"
+                )
+            else:
+                prompt = (
+                    f"Generate tailored Interview Prep for the '{title}' role at '{company}'.\n"
+                    f"Compare the Job Description against the candidate's Resume ({resume_file}) and matched skills ({', '.join(matched)}).\n"
+                    f"Provide: (1) Top alignment strengths from the resume, (2) Potential skill/experience probes, and "
+                    f"(3) 6 high-probability interview questions with concise STAR-method talking points.\n\n"
+                    f"JOB DESCRIPTION:\n{jd_text[:3000]}\n\nRESUME CONTEXT:\n{resume_excerpt[:2000]}"
+                )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            if resp and resp.text:
+                return resp.text.strip()
+        except Exception:
+            pass
+
+    skills_str = ", ".join(matched) if matched else "core domain & analytical skills"
+    if mode == "mock_test":
+        return (
+            f"MOCK TEST TO CRACK — {title} ({company})\n"
+            f"Resume Used: {resume_file} | Focus Areas: {skills_str}\n\n"
+            f"Q1 (Scenario): A key metric tied to {skills_str} drops unexpectedly in production. What is your first 3-step root-cause diagnostic?\n"
+            f"Q2 (Data/Logic): How do you validate data accuracy and edge cases before sharing findings with stakeholders?\n"
+            f"Q3 (Prioritization): You receive two urgent requests for {title} deliverables with conflicting deadlines. How do you triage?\n"
+            f"Q4 (Process/Quality): How do you prevent a recurring operational or reporting error from happening a second time?\n"
+            f"Q5 (Stakeholder Alignment): A non-technical stakeholder pushes for an unverified conclusion—how do you respond?\n\n"
+            f"ANSWER KEY & GUIDANCE:\n"
+            f"- Emphasize measurable outcomes, structured root-cause analysis (5 Whys / data checks), clear trade-offs, and proactive communication grounded in {resume_file}."
+        )
+
+    return (
+        f"INTERVIEW PREP — {title} ({company})\n"
+        f"Resume Used: {resume_file} | Matched Skills: {skills_str}\n\n"
+        f"1. Leverage Your Resume ({resume_file}):\n"
+        f"   Highlight concrete impact around {skills_str} and connect past projects directly to the JD requirements.\n\n"
+        f"2. Likely Questions & STAR Angle:\n"
+        f"   - 'Walk me through a time you solved a complex problem using {skills_str}.' -> Situation, metric/baseline, action taken, quantified result.\n"
+        f"   - 'How do you handle ambiguous requirements or shifting priorities?' -> Clarify goals early, set milestones, communicate risks.\n"
+        f"   - 'Tell me about a mistake or audit/quality gap you caught.' -> Own the gap, explain root cause fix, show preventive safeguard.\n\n"
+        f"3. JD Snapshot:\n{summarize_jd_bullets(jd_text, job.get('matchedSkills'), max_bullets=4)}"
+    )
 
 
 def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None, max_bullets: int = 5) -> str:
@@ -1438,6 +1517,7 @@ APP_STATE = {
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
     "curated_portals": [{"name": n, "url": u} for n, u in CURATED_PORTALS],
+    "paypal_url": PAYPAL_UPGRADE_URL,
     "jobs": [],
     "email_alerts": [],
     "logs": [],
@@ -1611,8 +1691,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .container { max-width: 1200px; margin: 0 auto; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
     .brand-left { display: flex; align-items: center; gap: 12px; flex: 1 1 520px; }
-    .logo-frame { width: 58px; height: 58px; border-radius: 12px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; }
-    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.08); }
+    .logo-frame { width: 64px; height: 64px; border-radius: 14px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; }
+    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.06); }
     header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
     header p { font-size: 0.82rem; color: var(--text-muted); }
     .header-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -1660,11 +1740,18 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-outline:hover { background: #f8fafc; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
 
+    .pro-badge { background: #fef08a; color: #854d0e; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 999px; letter-spacing: 0.4px; }
+    .portal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .select-all-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; color: #334155; cursor: pointer; }
+    .portal-check-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 4px 10px; border-radius: 999px; cursor: pointer; user-select: none; transition: 0.15s; }
+    .portal-check-chip:has(input:checked) { background: #dbeafe; border-color: #2563eb; color: #1e3a8a; }
+    .portal-check-chip input[type="checkbox"] { cursor: pointer; accent-color: #2563eb; }
+    .portal-ext-link { color: inherit; text-decoration: none; font-weight: 700; }
+    .portal-ext-link:hover { text-decoration: underline; }
+
     .site-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .site-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 3px 9px; border-radius: 999px; color: #1e293b; }
     .site-chip button { background: #ef4444; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 0.7rem; line-height: 1; cursor: pointer; font-weight: 700; }
-    .portal-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 4px 10px; border-radius: 999px; text-decoration: none; cursor: pointer; transition: 0.15s; }
-    .portal-chip:hover { background: #dbeafe; }
 
     .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 122px; overflow-y: auto; }
     .filter-bar { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -1690,10 +1777,17 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .skill-chip { display: inline-block; font-size: 0.73rem; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; margin: 2px; }
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
-    .actions-stack { display: flex; flex-direction: column; gap: 7px; min-width: 230px; }
-    .btn-resume { background: var(--teal-resume); color: #fff; text-decoration: none; padding: 7px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; display: block; transition: background 0.15s; }
+    .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 245px; }
+    .btn-resume { background: var(--teal-resume); color: #fff; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: block; transition: background 0.15s; }
     .btn-resume:hover { background: var(--teal-resume-hover); }
     .btn-resume.missing { background: #64748b; }
+    .prep-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .btn-mini { padding: 5px 8px; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; }
+    .btn-mini:hover { background: #f1f5f9; }
+    .btn-mini.indigo { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+    .btn-mini.indigo:hover { background: #e0e7ff; }
+    .btn-mini.emerald { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+    .btn-mini.emerald:hover { background: #d1fae5; }
     .action-row { display: flex; gap: 6px; }
     .btn-apply { flex: 2; background: var(--primary-blue); color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-size: 0.83rem; font-weight: 700; cursor: pointer; transition: background 0.2s; }
     .btn-apply:hover { background: var(--primary-blue-hover); }
@@ -1701,10 +1795,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-apply.applied:hover { background: var(--applied-green-hover); }
     .btn-autofill-prompt { background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; text-align: left; }
 
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.5); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-backdrop.open { display: flex; }
-    .modal-box { background: #fff; border-radius: 10px; max-width: 560px; width: 100%; padding: 18px; }
-    .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 10px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 320px; overflow-y: auto; }
+    .modal-box { background: #fff; border-radius: 10px; max-width: 620px; width: 100%; padding: 18px; }
+    .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
+    .paypal-note { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; margin: 10px 0 14px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
     .toast.show { opacity: 1; }
   </style>
@@ -1778,16 +1873,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <input type="url" id="customSiteUrl" placeholder="Paste any career page URL (e.g. https://jobs.ashbyhq.com/zapier)" />
         <button class="btn btn-blue" id="addSiteBtn">Scrape &amp; Score</button>
       </div>
-      <div class="meta-line"><strong>Quick Select Job Portals:</strong></div>
+      <div class="portal-toolbar">
+        <span class="meta-line" style="margin-bottom:0;"><strong>Tick Job Portals to Select:</strong></span>
+        <label class="select-all-lbl">
+          <input type="checkbox" id="selectAllPortals" /> Select All
+        </label>
+      </div>
       <div class="site-chips" id="portalLinks"></div>
       <div class="site-chips" id="siteChips"></div>
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
       <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (bulleted JD + clickable JD Link &amp; Resume Link)</div>
       <div class="meta-line"><strong>Session Rule:</strong> Applied jobs turn green now and automatically clear when you close/reopen the browser.</div>
       <div class="btn-row">
+        <button class="btn btn-blue" id="fetchSelectedPortalsBtn">Fetch Selected Sites</button>
         <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 14 Live Boards</button>
         <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
-        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker</button>
+        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker <span class="pro-badge">PRO</span></button>
       </div>
     </section>
 
@@ -1795,7 +1896,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <section class="card">
       <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
       <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
-        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now</button>
+        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span></button>
         <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
       </div>
       <div class="log-box" id="activityLogs"></div>
@@ -1836,7 +1937,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 </div>
 
-<!-- Modal -->
+<!-- Info / JD / Prep / Mock Test Modal -->
 <div class="modal-backdrop" id="infoModal">
   <div class="modal-box">
     <h3 id="modalTitle">Details</h3>
@@ -1844,6 +1945,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn btn-outline" id="copyModalBtn">Copy</button>
       <button class="btn btn-dark" id="closeModalBtn">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- PayPal Upgrade Modal -->
+<div class="modal-backdrop" id="upgradeModal">
+  <div class="modal-box">
+    <h3 id="upgradeTitle">&#128640; Upgraded Version Required</h3>
+    <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
+    <div class="paypal-note">
+      This feature belongs to the next upgraded release. Clicking <strong>Continue to PayPal</strong> opens PayPal for payment—once payment confirmation is received, the upgraded version of the app will be sent to you.
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn btn-outline" id="closeUpgradeBtn">Cancel</button>
+      <a class="btn btn-blue" id="paypalProceedLink" href="#" target="_blank" rel="noopener noreferrer">Continue to PayPal &#8599;</a>
     </div>
   </div>
 </div>
@@ -1857,11 +1973,14 @@ let state = {
   jobs: [],
   custom_sites: [],
   curated_portals: [],
+  paypal_url: "https://www.paypal.com/paypalme/jobhunterai",
   filed_sites: {},
   email_alerts: [],
   logs: [],
   fetching_boards: false
 };
+let selectedPortals = new Set();
+let portalsInitialized = false;
 let lastAlertCount = 0;
 let configHydrated = false;
 
@@ -1884,6 +2003,14 @@ function esc(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function openUpgradeModal(featureLabel) {
+  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — Upgraded Version`;
+  document.getElementById("upgradeDesc").textContent =
+    `"${featureLabel}" is part of the upcoming upgraded release of JobHunter AI.`;
+  document.getElementById("paypalProceedLink").href = state.paypal_url || "https://www.paypal.com/paypalme/jobhunterai";
+  document.getElementById("upgradeModal").classList.add("open");
 }
 
 function buildBookmarkletUri(cfg) {
@@ -1939,10 +2066,28 @@ function renderAll() {
 
   document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
 
+  const portals = state.curated_portals || [];
+  if (!portalsInitialized && portals.length) {
+    portals.forEach(p => selectedPortals.add(p.url));
+    portalsInitialized = true;
+  }
+
   const portalsEl = document.getElementById("portalLinks");
-  portalsEl.innerHTML = (state.curated_portals || []).map(p => `
-    <a class="portal-chip" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)}">${esc(p.name)} &#8599;</a>
-  `).join("");
+  portalsEl.innerHTML = portals.map(p => {
+    const checked = selectedPortals.has(p.url) ? "checked" : "";
+    return `
+      <label class="portal-check-chip">
+        <input type="checkbox" class="portal-cb" value="${esc(p.url)}" data-name="${esc(p.name)}" ${checked} />
+        <span>${esc(p.name)}</span>
+        <a class="portal-ext-link" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)}">&#8599;</a>
+      </label>
+    `;
+  }).join("");
+
+  const selectAllEl = document.getElementById("selectAllPortals");
+  if (selectAllEl) {
+    selectAllEl.checked = portals.length > 0 && portals.every(p => selectedPortals.has(p.url));
+  }
 
   const alerts = state.email_alerts || [];
   const alertBanner = document.getElementById("emailAlertBanner");
@@ -2018,8 +2163,8 @@ function renderAll() {
       ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
       : "";
     const resumeBtnHtml = j.resumeFile
-      ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume">&#128196; Open Resume:<br>${esc(j.resumeFile)}</a>`
-      : `<span class="btn-resume missing">&#9888;&#65039; Add PDF to Resumes Folder</span>`;
+      ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume">&#128196; Resume Uploaded: ${esc(j.resumeFile)}</a>`
+      : `<span class="btn-resume missing">&#9888;&#65039; Resume Uploaded: None in Folder</span>`;
 
     return `
       <tr class="${j.applied ? "row-applied" : ""}">
@@ -2045,6 +2190,11 @@ function renderAll() {
         <td>
           <div class="actions-stack">
             ${resumeBtnHtml}
+            <div class="prep-row">
+              <button class="btn-mini" data-action="jd" data-id="${esc(j.id)}">&#128196; JD</button>
+              <button class="btn-mini indigo" data-action="interview-prep" data-id="${esc(j.id)}">&#127919; Interview Prep</button>
+              <button class="btn-mini emerald" data-action="mock-test" data-id="${esc(j.id)}">&#128221; Mock Test to Crack</button>
+            </div>
             ${autoFillPromptBtn}
             <div class="action-row">
               <button class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
@@ -2059,10 +2209,52 @@ function renderAll() {
   }).join("");
 }
 
+document.getElementById("selectAllPortals").addEventListener("change", (e) => {
+  const checked = e.target.checked;
+  selectedPortals.clear();
+  if (checked) {
+    (state.curated_portals || []).forEach(p => selectedPortals.add(p.url));
+  }
+  renderAll();
+});
+
+document.getElementById("portalLinks").addEventListener("change", (e) => {
+  const cb = e.target.closest("input.portal-cb");
+  if (!cb) return;
+  if (cb.checked) selectedPortals.add(cb.value);
+  else selectedPortals.delete(cb.value);
+  const portals = state.curated_portals || [];
+  document.getElementById("selectAllPortals").checked = portals.length > 0 && portals.every(p => selectedPortals.has(p.url));
+});
+
 document.getElementById("portalLinks").addEventListener("click", (e) => {
   const link = e.target.closest("a[data-portal-url]");
   if (!link) return;
   document.getElementById("customSiteUrl").value = link.dataset.portalUrl;
+});
+
+document.getElementById("fetchSelectedPortalsBtn").addEventListener("click", async () => {
+  const urls = Array.from(selectedPortals);
+  if (!urls.length) return showToast("Tick at least one job portal first.");
+  const btn = document.getElementById("fetchSelectedPortalsBtn");
+  btn.disabled = true;
+  btn.textContent = `Fetching ${urls.length} Site(s)...`;
+  try {
+    const res = await fetch("/api/fetch-selected-sites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls })
+    });
+    const data = await res.json();
+    if (data.error) showToast("Error: " + data.error);
+    else {
+      showToast(`Processed ${data.processed} ticked site(s), added ${data.added} job(s).`);
+      await fetchState();
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Fetch Selected Sites";
+  }
 });
 
 document.getElementById("saveConfigBtn").addEventListener("click", async () => {
@@ -2131,22 +2323,8 @@ document.getElementById("fetchBoardsBtn").addEventListener("click", async () => 
   fetchState();
 });
 
-document.getElementById("checkRepliesBtn").addEventListener("click", async () => {
-  const btn = document.getElementById("checkRepliesBtn");
-  btn.disabled = true;
-  btn.textContent = "Checking Inbox...";
-  try {
-    const res = await fetch("/api/check-replies", { method: "POST" });
-    const data = await res.json();
-    if (data.error) showToast(data.error);
-    else {
-      showToast(`Checked inbox: ${data.count} company reply alert(s).`);
-      await fetchState();
-    }
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = "&#128269; Check Company Email Replies Now";
-  }
+document.getElementById("checkRepliesBtn").addEventListener("click", () => {
+  openUpgradeModal("Check Company Email Replies");
 });
 
 const tbody = document.getElementById("jobsBody");
@@ -2156,6 +2334,35 @@ tbody.addEventListener("click", async (e) => {
   const job = state.jobs.find(j => j.id === btn.dataset.id);
   if (!job) return;
   const cfg = state.user_config || {};
+
+  if (btn.dataset.action === "jd") {
+    document.getElementById("modalTitle").textContent = `Job Description — ${job.title} (${job.company})`;
+    document.getElementById("modalBody").textContent =
+      `Resume Uploaded: ${job.resumeFile || "None in folder"}\nJD Link: ${job.applyUrl || "N/A"}\n\n${job.description || "No description text available."}`;
+    document.getElementById("infoModal").classList.add("open");
+  }
+
+  if (btn.dataset.action === "interview-prep" || btn.dataset.action === "mock-test") {
+    const mode = btn.dataset.action === "mock-test" ? "mock_test" : "interview";
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Generating...";
+    try {
+      const res = await fetch("/api/job-prep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id, mode })
+      });
+      const data = await res.json();
+      document.getElementById("modalTitle").textContent =
+        `${mode === "mock_test" ? "Mock Test to Crack" : "Interview Prep"} — ${job.title}`;
+      document.getElementById("modalBody").textContent = data.content || data.error || "Unable to generate content.";
+      document.getElementById("infoModal").classList.add("open");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
 
   if (btn.dataset.action === "note") {
     document.getElementById("modalTitle").textContent = `Cover Note — ${job.title}`;
@@ -2215,9 +2422,12 @@ document.getElementById("updateExcelBtn").addEventListener("click", async () => 
   showToast("applied_jobs_tracker.xlsx updated with bulleted JD, JD Links & Resume Links!");
 });
 
-document.getElementById("openExcelBtn").addEventListener("click", async () => {
-  await fetch("/api/open-excel", { method: "POST" });
-  showToast("Opening applied_jobs_tracker.xlsx...");
+document.getElementById("openExcelBtn").addEventListener("click", () => {
+  openUpgradeModal("Open Excel Tracker");
+});
+
+document.getElementById("closeUpgradeBtn").addEventListener("click", () => {
+  document.getElementById("upgradeModal").classList.remove("open");
 });
 
 document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
@@ -2380,6 +2590,42 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 add_log(f"Browser session reset: removed {removed} previously applied job(s) from active view.")
             self._send_json({"ok": True, "removed": removed}, 200)
 
+        elif path == "/api/fetch-selected-sites":
+            urls = data.get("urls") if isinstance(data.get("urls"), list) else []
+            clean_urls = []
+            for u in urls:
+                s = str(u or "").strip()
+                if not s:
+                    continue
+                if not s.startswith("http"):
+                    s = "https://" + s
+                if s not in clean_urls:
+                    clean_urls.append(s)
+            if not clean_urls:
+                self._send_json({"error": "No valid portal URLs selected."}, 400)
+                return
+            with STATE_LOCK:
+                cfg_snap = dict(USER_CONFIG_INTERNAL)
+            added_total = 0
+            for target_url in clean_urls[:10]:
+                try:
+                    scraped = ai_scrape_custom_url(target_url, cfg_snap)
+                    with STATE_LOCK:
+                        existing_ids = {j.get("id") for j in APP_STATE["jobs"]}
+                        fresh = [j for j in scraped if j.get("id") not in existing_ids]
+                        APP_STATE["jobs"] = fresh + APP_STATE["jobs"]
+                        APP_STATE["custom_sites"] = [s for s in APP_STATE["custom_sites"] if s["url"] != target_url]
+                        APP_STATE["custom_sites"].append({"url": target_url, "jobs_found": len(scraped)})
+                        save_custom_sites(APP_STATE["custom_sites"])
+                        sync_filed_flags_locked()
+                    added_total += len(fresh)
+                    add_log(f"Ticked site fetched: {target_url} ({len(scraped)} job(s))")
+                except Exception as e:
+                    add_log(f"  [!] Ticked site error ({target_url}): {e}")
+            with STATE_LOCK:
+                update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+            self._send_json({"ok": True, "processed": len(clean_urls), "added": added_total}, 200)
+
         elif path == "/api/add-site":
             url = (data.get("url") or "").strip()
             if not url.startswith("http"):
@@ -2413,6 +2659,18 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
         elif path == "/api/fetch-boards":
             threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
             self._send_json({"ok": True}, 200)
+
+        elif path == "/api/job-prep":
+            jid = data.get("id")
+            mode = data.get("mode") or "interview"
+            with STATE_LOCK:
+                job = next((j for j in APP_STATE["jobs"] if j["id"] == jid), None)
+                cfg_now = dict(USER_CONFIG_INTERNAL)
+            if not job:
+                self._send_json({"ok": False, "error": "Job not found."}, 404)
+                return
+            content = build_job_prep_content(job, mode, cfg_now)
+            self._send_json({"ok": True, "content": content}, 200)
 
         elif path == "/api/toggle-apply":
             jid = data.get("id")
