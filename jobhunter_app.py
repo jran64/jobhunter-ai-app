@@ -59,9 +59,7 @@ OFFLINE_FILE = os.path.join(APP_DIR, "offline.html")
 
 APP_TAGLINE = (
     "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, "
-    "check, and track—all in one place! Stop Searching, Start Landing. Job Hunting Just Got "
-    "a Speed Upgrade. Your Entire Job Hunt on Autopilot—Auto-fill, apply, and track your "
-    "dream job in seconds—all in one place!"
+    "check, and track—all in one place!"
 )
 
 
@@ -97,7 +95,7 @@ DEFAULT_USER_CONFIG = {
     "phone": "",
     "linkedin": "",
     "full_location": "India (Remote)",
-    "resumes_dir": DEFAULT_RESUMES_DIR,
+    "resumes_dir": "",
 }
 
 CURATED_PORTALS = [
@@ -191,7 +189,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email for Pro access and payment details.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
   </main>
@@ -202,7 +200,6 @@ PRIVACY_HTML = """<!doctype html>
 
 def load_user_config() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
-    os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     cfg = dict(DEFAULT_USER_CONFIG)
     if os.path.exists(CONFIG_FILE):
         try:
@@ -214,8 +211,7 @@ def load_user_config() -> dict:
                             cfg[k] = v
         except Exception:
             pass
-    if not cfg.get("resumes_dir"):
-        cfg["resumes_dir"] = DEFAULT_RESUMES_DIR
+    cfg["resumes_dir"] = (cfg.get("resumes_dir") or "").strip()
     return cfg
 
 
@@ -229,9 +225,10 @@ def save_user_config(cfg: dict) -> dict:
     parts = full_name.split()
     clean_cfg["first_name"] = parts[0] if parts else ""
     clean_cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
-    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
+    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip()
     clean_cfg["resumes_dir"] = resumes_dir
-    os.makedirs(resumes_dir, exist_ok=True)
+    if resumes_dir:
+        os.makedirs(resumes_dir, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(clean_cfg, f, indent=2)
     return clean_cfg
@@ -563,23 +560,27 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    os.makedirs(resumes_dir, exist_ok=True)
+    clean_dir = (resumes_dir or "").strip()
+    if not clean_dir:
+        return []
     try:
+        os.makedirs(clean_dir, exist_ok=True)
         return sorted(
-            f for f in os.listdir(resumes_dir)
-            if os.path.isfile(os.path.join(resumes_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
+            f for f in os.listdir(clean_dir)
+            if os.path.isfile(os.path.join(clean_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
         )
     except Exception:
         return []
 
 
 def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
-    if not resume_file:
+    clean_file = os.path.basename((resume_file or "").strip())
+    clean_dir = (resumes_dir or "").strip()
+    if not clean_file or not clean_dir:
         return ""
-    for folder in (resumes_dir, DEFAULT_RESUMES_DIR, DATA_DIR):
-        candidate = os.path.join(folder, resume_file)
-        if os.path.exists(candidate):
-            return candidate
+    candidate = os.path.join(clean_dir, clean_file)
+    if os.path.isfile(candidate):
+        return candidate
     return ""
 
 
@@ -602,7 +603,7 @@ def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
     company = job.get("company", "Target Company")
     jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
     resume_file = job.get("resumeFile") or "No resume file uploaded"
-    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
+    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""))
     matched = [s.get("name", "") for s in (job.get("matchedSkills") or []) if s.get("name")]
 
     api_key = os.getenv("GEMINI_API_KEY")
@@ -1308,7 +1309,7 @@ def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict)
     desc = job.get("description", "")
     combined = f"{title} {desc[:600]}".lower()
 
-    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
+    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", ""))
 
     if any(k in combined for k in ["power bi", "dashboard", "bi developer", "bi analyst", "visualization", "business intelligence"]):
         core_pitch = (
@@ -1355,17 +1356,22 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     title_lower = title.lower()
     full_text = f"{title_lower} {description.lower()}"
 
+    if any(bad in title_lower for bad in EXCLUDED_TITLES):
+        return None
+
+    is_ok, reason, opp_bonus = check_remote_india_eligibility(job)
     if not is_custom:
-        is_ok, reason, opp_bonus = check_remote_india_eligibility(job)
-        if not is_ok or any(bad in title_lower for bad in EXCLUDED_TITLES):
+        if not is_ok:
             return None
         title_hits = sum(1 for kw in TARGET_TITLES if _has_word(title_lower, [kw]))
         if title_hits == 0:
             return None
         title_score = 35.0
     else:
-        reason = "India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "Custom Site / Remote"
-        opp_bonus = 8
+        if not is_ok and _has_word(f"{(job.get('location') or '').lower()} {title_lower}", NON_INDIA_LOCATIONS):
+            return None
+        reason = reason if is_ok else ("India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "Custom Site / Remote")
+        opp_bonus = opp_bonus if is_ok else 5
         title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 25.0
 
     matched_must = [kw for kw in MUST_HAVE_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
@@ -1374,18 +1380,16 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     if not is_custom:
         if len(matched_must) < MIN_MUST_HAVE_SKILLS or (len(matched_must) + len(matched_bonus)) < MIN_TOTAL_SKILLS:
             return None
-    elif not matched_must:
-        matched_must = ["operations"]
 
     raw_skill_points = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
     skill_score = round(min(45.0, (raw_skill_points / 9.0) * 45.0), 1)
-    if is_custom and skill_score < 25.0:
-        skill_score = 25.0
+    if is_custom and skill_score < 20.0:
+        skill_score = 20.0
 
     seniority_hits = sum(1 for kw in SENIORITY_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", full_text))
     seniority_score = round(min(20.0, (seniority_hits / 2.0) * 20.0), 1)
     if is_custom and seniority_score < 10.0:
-        seniority_score = 15.0
+        seniority_score = 10.0
 
     composite_score = round(title_score + skill_score + seniority_score, 1)
     if not is_custom and composite_score < MIN_COMPOSITE_SCORE:
@@ -1458,6 +1462,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
                         "description": it.get("description") or it.get("title", ""),
                         "url": urllib.parse.urljoin(target_url, it.get("url") or target_url),
                         "source": f"AI Scrape ({domain})",
+                        "is_remote_board": True,
                     }, user_cfg, is_custom=True, custom_source_url=target_url)
                     if formatted:
                         results.append(formatted)
@@ -1482,6 +1487,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
                 "description": clean_title,
                 "url": urllib.parse.urljoin(target_url, href),
                 "source": f"Custom Scrape ({domain})",
+                "is_remote_board": True,
             }, user_cfg, is_custom=True, custom_source_url=target_url)
             if formatted:
                 discovered.append(formatted)
@@ -1492,12 +1498,13 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
         page_title_m = re.search(r"<title>(.*?)</title>", raw_html, flags=re.I | re.S)
         page_title = clean(page_title_m.group(1)) if page_title_m else f"{company_guess} Careers"
         fallback = format_job_for_ui({
-            "title": f"Operations & Analytics Lead ({page_title[:45]})",
+            "title": f"{company_guess} — {page_title[:45]}",
             "company": company_guess,
             "location": "Remote / Global",
-            "description": "operations sql power bi audit quality assurance leadership",
+            "description": page_title,
             "url": target_url,
             "source": f"Custom Scrape ({domain})",
+            "is_remote_board": True,
         }, user_cfg, is_custom=True, custom_source_url=target_url)
         if fallback:
             discovered.append(fallback)
@@ -1810,7 +1817,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
       <div>
         <h1>JobHunter AI App (PC &amp; Mobile)</h1>
-        <p>Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one place! Stop Searching, Start Landing. Job Hunting Just Got a Speed Upgrade. Your Entire Job Hunt on Autopilot—Auto-fill, apply, and track your dream job in seconds—all in one place!</p>
+        <p>Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one place!</p>
       </div>
     </div>
     <div class="header-meta">
@@ -1845,9 +1852,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="field-wrap">
-      <label>Resumes Folder Path (Place your PDF/DOCX resumes in this folder)</label>
+      <label>Resumes Folder Path (Optional — enables automatic resume filename matching &amp; links)</label>
       <div class="input-group" style="margin-bottom:0;">
-        <input type="text" id="cfgResumesDir" placeholder="C:\Users\YourName\Desktop\resumes" />
+        <input type="text" id="cfgResumesDir" placeholder="Enter custom resumes folder path (optional)" />
         <button class="btn btn-green" id="saveConfigBtn">&#128190; Save Profile &amp; Resumes Folder</button>
       </div>
     </div>
@@ -2067,7 +2074,7 @@ function renderAll() {
   const resList = state.available_resumes || [];
   document.getElementById("detectedResumesText").textContent = resList.length
     ? resList.join(", ")
-    : "No PDF/DOCX files found yet — add resumes to the folder above and click Save.";
+    : "None set — optional folder for automatic resume matching";
 
   document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
 
@@ -2587,7 +2594,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 refresh_job_resumes_and_notes_locked()
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
                 res_count = len(APP_STATE["available_resumes"])
-            add_log(f"Updated profile & resumes folder ({USER_CONFIG_INTERNAL['resumes_dir']}) — {res_count} resume(s) found.")
+            add_log(f"Updated profile & resumes folder ({USER_CONFIG_INTERNAL['resumes_dir'] or 'Not set'}) — {res_count} resume(s) found.")
             self._send_json({"ok": True, "resume_count": res_count}, 200)
 
         elif path in ("/api/browser-closed", "/api/purge-applied-on-open"):
@@ -2736,24 +2743,14 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
 def main():
     auto_crop_white_border_icons()
-    os.makedirs(USER_CONFIG_INTERNAL["resumes_dir"], exist_ok=True)
+    rdir = (USER_CONFIG_INTERNAL.get("resumes_dir") or "").strip()
+    if rdir:
+        os.makedirs(rdir, exist_ok=True)
     APP_STATE["filed_sites"] = load_filed_sites()
     APP_STATE["custom_sites"] = load_saved_custom_sites()
-    previously_applied = load_applied_history()
 
-    add_log(f"JobHunter AI App ready. Resumes folder: {USER_CONFIG_INTERNAL['resumes_dir']}")
+    add_log(f"JobHunter AI App ready. Resumes folder: {rdir or 'Not set'}")
     add_log(f"Loaded {len(APP_STATE['filed_sites'])} saved auto-fill site(s).")
-
-    for site in list(APP_STATE["custom_sites"]):
-        try:
-            jobs = ai_scrape_custom_url(site["url"], USER_CONFIG_INTERNAL)
-            unapplied_custom = [
-                j for j in jobs
-                if normalize_job_id(j["title"], j["company"], j["applyUrl"]) not in previously_applied
-            ]
-            APP_STATE["jobs"].extend(unapplied_custom)
-        except Exception:
-            pass
 
     if "--no-autofetch" not in sys.argv:
         threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
