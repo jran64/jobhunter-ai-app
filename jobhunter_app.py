@@ -1437,6 +1437,7 @@ APP_STATE = {
     "available_resumes": list_user_resumes(INITIAL_CFG["resumes_dir"]),
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
+    "curated_portals": [{"name": n, "url": u} for n, u in CURATED_PORTALS],
     "jobs": [],
     "email_alerts": [],
     "logs": [],
@@ -1662,6 +1663,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .site-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .site-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 3px 9px; border-radius: 999px; color: #1e293b; }
     .site-chip button { background: #ef4444; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 0.7rem; line-height: 1; cursor: pointer; font-weight: 700; }
+    .portal-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 4px 10px; border-radius: 999px; text-decoration: none; cursor: pointer; transition: 0.15s; }
+    .portal-chip:hover { background: #dbeafe; }
 
     .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 122px; overflow-y: auto; }
     .filter-bar { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -1768,13 +1771,15 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 
   <div class="grid-panels">
-    <!-- Left Card: Custom Site Scraper + Saved Sites + Excel -->
+    <!-- Left Card: Custom Site Scraper + Curated Portals + Saved Sites + Excel -->
     <section class="card">
-      <h2>&#127760; Custom Site Scraper &amp; Saved Sites</h2>
+      <h2>&#127760; Custom Site Scraper &amp; Job Portals</h2>
       <div class="input-group">
         <input type="url" id="customSiteUrl" placeholder="Paste any career page URL (e.g. https://jobs.ashbyhq.com/zapier)" />
         <button class="btn btn-blue" id="addSiteBtn">Scrape &amp; Score</button>
       </div>
+      <div class="meta-line"><strong>Quick Select Job Portals:</strong></div>
+      <div class="site-chips" id="portalLinks"></div>
       <div class="site-chips" id="siteChips"></div>
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
       <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (bulleted JD + clickable JD Link &amp; Resume Link)</div>
@@ -1851,6 +1856,7 @@ let state = {
   available_resumes: [],
   jobs: [],
   custom_sites: [],
+  curated_portals: [],
   filed_sites: {},
   email_alerts: [],
   logs: [],
@@ -1932,6 +1938,11 @@ function renderAll() {
     : "No PDF/DOCX files found yet — add resumes to the folder above and click Save.";
 
   document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
+
+  const portalsEl = document.getElementById("portalLinks");
+  portalsEl.innerHTML = (state.curated_portals || []).map(p => `
+    <a class="portal-chip" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)}">${esc(p.name)} &#8599;</a>
+  `).join("");
 
   const alerts = state.email_alerts || [];
   const alertBanner = document.getElementById("emailAlertBanner");
@@ -2047,6 +2058,12 @@ function renderAll() {
     `;
   }).join("");
 }
+
+document.getElementById("portalLinks").addEventListener("click", (e) => {
+  const link = e.target.closest("a[data-portal-url]");
+  if (!link) return;
+  document.getElementById("customSiteUrl").value = link.dataset.portalUrl;
+});
 
 document.getElementById("saveConfigBtn").addEventListener("click", async () => {
   const payload = {
