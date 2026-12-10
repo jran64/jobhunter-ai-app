@@ -97,7 +97,8 @@ DEFAULT_USER_CONFIG = {
     "phone": "",
     "linkedin": "",
     "full_location": "India (Remote)",
-    "resumes_dir": DEFAULT_RESUMES_DIR,
+    "resumes_dir": "",
+
 }
 
 CURATED_PORTALS = [
@@ -214,8 +215,6 @@ def load_user_config() -> dict:
                             cfg[k] = v
         except Exception:
             pass
-    if not cfg.get("resumes_dir"):
-        cfg["resumes_dir"] = DEFAULT_RESUMES_DIR
     return cfg
 
 
@@ -229,9 +228,10 @@ def save_user_config(cfg: dict) -> dict:
     parts = full_name.split()
     clean_cfg["first_name"] = parts[0] if parts else ""
     clean_cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
-    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
+    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip()
     clean_cfg["resumes_dir"] = resumes_dir
-    os.makedirs(resumes_dir, exist_ok=True)
+    if resumes_dir:
+        os.makedirs(resumes_dir, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(clean_cfg, f, indent=2)
     return clean_cfg
@@ -563,11 +563,14 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    os.makedirs(resumes_dir, exist_ok=True)
+    clean_dir = (resumes_dir or "").strip()
+    if not clean_dir:
+        return []
     try:
+        os.makedirs(clean_dir, exist_ok=True)
         return sorted(
-            f for f in os.listdir(resumes_dir)
-            if os.path.isfile(os.path.join(resumes_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
+            f for f in os.listdir(clean_dir)
+            if os.path.isfile(os.path.join(clean_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
         )
     except Exception:
         return []
@@ -577,6 +580,8 @@ def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
     if not resume_file:
         return ""
     for folder in (resumes_dir, DEFAULT_RESUMES_DIR, DATA_DIR):
+        if not folder:
+            continue
         candidate = os.path.join(folder, resume_file)
         if os.path.exists(candidate):
             return candidate
