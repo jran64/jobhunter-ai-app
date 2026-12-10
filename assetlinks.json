@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.onrender.jobhunter_ai_app.twa",
+        "sha256_cert_fingerprints": ["5E:08:B9:0A:88:34:BA:43:DE:8B:80:C5:DA:36:ED:79:03:A6:CE:C9:31:97:FC:E5:A0:72:D8:8A:9C:89:C4:C8"]
+      }
+    }]
