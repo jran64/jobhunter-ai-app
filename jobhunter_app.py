@@ -97,7 +97,7 @@ DEFAULT_USER_CONFIG = {
     "phone": "",
     "linkedin": "",
     "full_location": "India (Remote)",
-    "resumes_dir": "",
+    "resumes_dir": DEFAULT_RESUMES_DIR,
 }
 
 CURATED_PORTALS = [
@@ -191,7 +191,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email for Pro access and payment details.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
   </main>
@@ -202,6 +202,7 @@ PRIVACY_HTML = """<!doctype html>
 
 def load_user_config() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     cfg = dict(DEFAULT_USER_CONFIG)
     if os.path.exists(CONFIG_FILE):
         try:
@@ -213,7 +214,8 @@ def load_user_config() -> dict:
                             cfg[k] = v
         except Exception:
             pass
-    cfg["resumes_dir"] = (cfg.get("resumes_dir") or "").strip()
+    if not cfg.get("resumes_dir"):
+        cfg["resumes_dir"] = DEFAULT_RESUMES_DIR
     return cfg
 
 
@@ -227,10 +229,9 @@ def save_user_config(cfg: dict) -> dict:
     parts = full_name.split()
     clean_cfg["first_name"] = parts[0] if parts else ""
     clean_cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
-    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip()
+    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
     clean_cfg["resumes_dir"] = resumes_dir
-    if resumes_dir:
-        os.makedirs(resumes_dir, exist_ok=True)
+    os.makedirs(resumes_dir, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(clean_cfg, f, indent=2)
     return clean_cfg
@@ -562,14 +563,11 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    clean_dir = (resumes_dir or "").strip()
-    if not clean_dir:
-        return []
+    os.makedirs(resumes_dir, exist_ok=True)
     try:
-        os.makedirs(clean_dir, exist_ok=True)
         return sorted(
-            f for f in os.listdir(clean_dir)
-            if os.path.isfile(os.path.join(clean_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
+            f for f in os.listdir(resumes_dir)
+            if os.path.isfile(os.path.join(resumes_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
         )
     except Exception:
         return []
@@ -579,8 +577,6 @@ def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
     if not resume_file:
         return ""
     for folder in (resumes_dir, DEFAULT_RESUMES_DIR, DATA_DIR):
-        if not folder:
-            continue
         candidate = os.path.join(folder, resume_file)
         if os.path.exists(candidate):
             return candidate
@@ -606,7 +602,7 @@ def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
     company = job.get("company", "Target Company")
     jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
     resume_file = job.get("resumeFile") or "No resume file uploaded"
-    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""))
+    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
     matched = [s.get("name", "") for s in (job.get("matchedSkills") or []) if s.get("name")]
 
     api_key = os.getenv("GEMINI_API_KEY")
@@ -1312,7 +1308,7 @@ def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict)
     desc = job.get("description", "")
     combined = f"{title} {desc[:600]}".lower()
 
-    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", ""))
+    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
 
     if any(k in combined for k in ["power bi", "dashboard", "bi developer", "bi analyst", "visualization", "business intelligence"]):
         core_pitch = (
@@ -1851,7 +1847,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="field-wrap">
       <label>Resumes Folder Path (Place your PDF/DOCX resumes in this folder)</label>
       <div class="input-group" style="margin-bottom:0;">
-        <input type="text" id="cfgResumesDir" placeholder="Enter custom resumes folder path (optional)" />
+        <input type="text" id="cfgResumesDir" placeholder="C:\Users\YourName\Desktop\resumes" />
         <button class="btn btn-green" id="saveConfigBtn">&#128190; Save Profile &amp; Resumes Folder</button>
       </div>
     </div>
@@ -2740,14 +2736,12 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
 
 def main():
     auto_crop_white_border_icons()
-    rdir = (USER_CONFIG_INTERNAL.get("resumes_dir") or "").strip()
-    if rdir:
-        os.makedirs(rdir, exist_ok=True)
+    os.makedirs(USER_CONFIG_INTERNAL["resumes_dir"], exist_ok=True)
     APP_STATE["filed_sites"] = load_filed_sites()
     APP_STATE["custom_sites"] = load_saved_custom_sites()
     previously_applied = load_applied_history()
 
-    add_log(f"JobHunter AI App ready. Resumes folder: {rdir or 'Not set'}")
+    add_log(f"JobHunter AI App ready. Resumes folder: {USER_CONFIG_INTERNAL['resumes_dir']}")
     add_log(f"Loaded {len(APP_STATE['filed_sites'])} saved auto-fill site(s).")
 
     for site in list(APP_STATE["custom_sites"]):
