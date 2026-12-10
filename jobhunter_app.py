@@ -86,10 +86,22 @@ def load_local_env(env_path: str) -> None:
 load_local_env(os.path.join(DATA_DIR, ".env"))
 load_local_env(os.path.join(APP_DIR, ".env"))
 
-PAYPAL_UPGRADE_URL = (
-    os.getenv("PAYPAL_UPGRADE_URL", "").strip()
-    or "https://www.paypal.com/paypalme/jobhunterai"
-)
+UPI_ID = os.getenv("UPI_ID", "").strip() or "yourname@upi"
+UPI_PAYEE_NAME = os.getenv("UPI_PAYEE_NAME", "JobHunter AI").strip() or "JobHunter AI"
+UPI_AMOUNT = os.getenv("UPI_AMOUNT", "").strip()
+UPI_NOTE = os.getenv("UPI_NOTE", "JobHunter AI Pro Upgrade").strip() or "JobHunter AI Pro Upgrade"
+
+
+def build_upi_pay_uri() -> str:
+    params = {
+        "pa": UPI_ID,
+        "pn": UPI_PAYEE_NAME,
+        "cu": "INR",
+        "tn": UPI_NOTE,
+    }
+    if UPI_AMOUNT:
+        params["am"] = UPI_AMOUNT
+    return "upi://pay?" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
 
 
 DEFAULT_USER_CONFIG = {
@@ -194,7 +206,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Optional Pro upgrades are processed via PayPal and delivered upon confirmation.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Optional Pro upgrades are processed via UPI and delivered upon payment confirmation.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
   </main>
@@ -1517,7 +1529,11 @@ APP_STATE = {
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
     "curated_portals": [{"name": n, "url": u} for n, u in CURATED_PORTALS],
-    "paypal_url": PAYPAL_UPGRADE_URL,
+    "upi_id": UPI_ID,
+    "upi_payee_name": UPI_PAYEE_NAME,
+    "upi_amount": UPI_AMOUNT,
+    "upi_note": UPI_NOTE,
+    "upi_uri": build_upi_pay_uri(),
     "jobs": [],
     "email_alerts": [],
     "logs": [],
@@ -1690,9 +1706,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     body { background: var(--bg-page); color: var(--text-main); padding: 16px; line-height: 1.45; }
     .container { max-width: 1200px; margin: 0 auto; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
-    .brand-left { display: flex; align-items: center; gap: 12px; flex: 1 1 520px; }
-    .logo-frame { width: 68px; height: 68px; border-radius: 14px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; }
-    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.18); }
+    .brand-left { display: flex; align-items: center; gap: 14px; flex: 1 1 520px; }
+    .logo-frame { width: 84px; height: 84px; border-radius: 16px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16); }
+    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.25); }
     header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
     header p { font-size: 0.82rem; color: var(--text-muted); }
     .header-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -1799,7 +1815,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .modal-backdrop.open { display: flex; }
     .modal-box { background: #fff; border-radius: 10px; max-width: 620px; width: 100%; padding: 18px; }
     .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
-    .paypal-note { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; margin: 10px 0 14px; }
+    .upi-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; margin: 10px 0 14px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
     .toast.show { opacity: 1; }
   </style>
@@ -1937,7 +1953,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 </div>
 
-<!-- Info / JD / Prep / Mock Test Modal -->
+<!-- Info Modal -->
 <div class="modal-backdrop" id="infoModal">
   <div class="modal-box">
     <h3 id="modalTitle">Details</h3>
@@ -1949,17 +1965,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- PayPal Upgrade Modal -->
+<!-- UPI Upgrade Modal -->
 <div class="modal-backdrop" id="upgradeModal">
   <div class="modal-box">
     <h3 id="upgradeTitle">&#128640; Upgraded Version Required</h3>
     <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
-    <div class="paypal-note">
-      This feature belongs to the next upgraded release. Clicking <strong>Continue to PayPal</strong> opens PayPal for payment—once payment confirmation is received, the upgraded version of the app will be sent to you.
+    <div class="upi-box" style="margin-bottom:10px;">
+      <strong>UPI ID:</strong> <code id="upiIdDisplay"></code>
+      <span id="upiAmountDisplay" style="margin-left:8px; font-weight:700;"></span>
+      <button type="button" class="btn btn-outline" id="copyUpiBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;">Copy UPI ID</button>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;">
+    <div class="upi-box">
+      This feature belongs to the next upgraded release. Pay via UPI using the ID above or tap <strong>Open UPI App</strong> on mobile—once payment confirmation is received, the upgraded version of the app will be sent to you.
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
       <button class="btn btn-outline" id="closeUpgradeBtn">Cancel</button>
-      <a class="btn btn-blue" id="paypalProceedLink" href="#" target="_blank" rel="noopener noreferrer">Continue to PayPal &#8599;</a>
+      <a class="btn btn-blue" id="upiProceedLink" href="#">Open UPI App &#8599;</a>
     </div>
   </div>
 </div>
@@ -1973,7 +1994,11 @@ let state = {
   jobs: [],
   custom_sites: [],
   curated_portals: [],
-  paypal_url: "https://www.paypal.com/paypalme/jobhunterai",
+  upi_id: "yourname@upi",
+  upi_payee_name: "JobHunter AI",
+  upi_amount: "",
+  upi_note: "JobHunter AI Pro Upgrade",
+  upi_uri: "upi://pay?pa=yourname@upi&pn=JobHunter%20AI&cu=INR",
   filed_sites: {},
   email_alerts: [],
   logs: [],
@@ -2009,7 +2034,12 @@ function openUpgradeModal(featureLabel) {
   document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — Upgraded Version`;
   document.getElementById("upgradeDesc").textContent =
     `"${featureLabel}" is part of the upcoming upgraded release of JobHunter AI.`;
-  document.getElementById("paypalProceedLink").href = state.paypal_url || "https://www.paypal.com/paypalme/jobhunterai";
+  const upiId = state.upi_id || "yourname@upi";
+  const amt = state.upi_amount ? `• Amount: ₹${state.upi_amount}` : "";
+  document.getElementById("upiIdDisplay").textContent = upiId;
+  document.getElementById("upiAmountDisplay").textContent = amt;
+  document.getElementById("upiProceedLink").href =
+    state.upi_uri || `upi://pay?pa=${encodeURIComponent(upiId)}&pn=JobHunter%20AI&cu=INR`;
   document.getElementById("upgradeModal").classList.add("open");
 }
 
@@ -2423,6 +2453,12 @@ document.getElementById("openExcelBtn").addEventListener("click", () => {
 
 document.getElementById("closeUpgradeBtn").addEventListener("click", () => {
   document.getElementById("upgradeModal").classList.remove("open");
+});
+
+document.getElementById("copyUpiBtn").addEventListener("click", async () => {
+  const upiId = document.getElementById("upiIdDisplay").textContent || "";
+  try { await navigator.clipboard.writeText(upiId); } catch {}
+  showToast("UPI ID copied!");
 });
 
 document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
