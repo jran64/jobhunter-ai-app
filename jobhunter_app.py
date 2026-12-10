@@ -86,22 +86,7 @@ def load_local_env(env_path: str) -> None:
 load_local_env(os.path.join(DATA_DIR, ".env"))
 load_local_env(os.path.join(APP_DIR, ".env"))
 
-UPI_ID = os.getenv("UPI_ID", "").strip() or "yourname@upi"
-UPI_PAYEE_NAME = os.getenv("UPI_PAYEE_NAME", "JobHunter AI").strip() or "JobHunter AI"
-UPI_AMOUNT = os.getenv("UPI_AMOUNT", "").strip()
-UPI_NOTE = os.getenv("UPI_NOTE", "JobHunter AI Pro Upgrade").strip() or "JobHunter AI Pro Upgrade"
-
-
-def build_upi_pay_uri() -> str:
-    params = {
-        "pa": UPI_ID,
-        "pn": UPI_PAYEE_NAME,
-        "cu": "INR",
-        "tn": UPI_NOTE,
-    }
-    if UPI_AMOUNT:
-        params["am"] = UPI_AMOUNT
-    return "upi://pay?" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+PRO_CONTACT_EMAIL = os.getenv("PRO_CONTACT_EMAIL", "").strip() or "becalm4now@gmail.com"
 
 
 DEFAULT_USER_CONFIG = {
@@ -206,7 +191,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Optional Pro upgrades are processed via UPI and delivered upon payment confirmation.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email for Pro access and payment details.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
   </main>
@@ -1529,11 +1514,7 @@ APP_STATE = {
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
     "curated_portals": [{"name": n, "url": u} for n, u in CURATED_PORTALS],
-    "upi_id": UPI_ID,
-    "upi_payee_name": UPI_PAYEE_NAME,
-    "upi_amount": UPI_AMOUNT,
-    "upi_note": UPI_NOTE,
-    "upi_uri": build_upi_pay_uri(),
+    "pro_contact_email": PRO_CONTACT_EMAIL,
     "jobs": [],
     "email_alerts": [],
     "logs": [],
@@ -1815,7 +1796,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .modal-backdrop.open { display: flex; }
     .modal-box { background: #fff; border-radius: 10px; max-width: 620px; width: 100%; padding: 18px; }
     .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
-    .upi-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem; margin: 10px 0 14px; }
+    .pro-contact-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.83rem; margin: 10px 0 14px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
     .toast.show { opacity: 1; }
   </style>
@@ -1965,22 +1946,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- UPI Upgrade Modal -->
+<!-- PRO Inquiry Modal -->
 <div class="modal-backdrop" id="upgradeModal">
   <div class="modal-box">
-    <h3 id="upgradeTitle">&#128640; Upgraded Version Required</h3>
+    <h3 id="upgradeTitle">&#128640; PRO Feature Access</h3>
     <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
-    <div class="upi-box" style="margin-bottom:10px;">
-      <strong>UPI ID:</strong> <code id="upiIdDisplay"></code>
-      <span id="upiAmountDisplay" style="margin-left:8px; font-weight:700;"></span>
-      <button type="button" class="btn btn-outline" id="copyUpiBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;">Copy UPI ID</button>
-    </div>
-    <div class="upi-box">
-      This feature belongs to the next upgraded release. Pay via UPI using the ID above or tap <strong>Open UPI App</strong> on mobile—once payment confirmation is received, the upgraded version of the app will be sent to you.
+    <div class="pro-contact-box">
+      Interested in upgrading? Send an email to <strong id="proEmailDisplay">becalm4now@gmail.com</strong>
+      <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;">Copy Email</button>
+      <p style="margin-top:8px; font-size:0.81rem;">
+        The payment UPI ID will be shared directly with interested parties who write in—once payment confirmation is received, the upgraded version of the app will be sent to you.
+      </p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-outline" id="closeUpgradeBtn">Cancel</button>
-      <a class="btn btn-blue" id="upiProceedLink" href="#">Open UPI App &#8599;</a>
+      <button class="btn btn-outline" id="closeUpgradeBtn">Close</button>
+      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20PRO%20Upgrade%20Inquiry">Send Email &#9993;</a>
     </div>
   </div>
 </div>
@@ -1994,11 +1974,7 @@ let state = {
   jobs: [],
   custom_sites: [],
   curated_portals: [],
-  upi_id: "yourname@upi",
-  upi_payee_name: "JobHunter AI",
-  upi_amount: "",
-  upi_note: "JobHunter AI Pro Upgrade",
-  upi_uri: "upi://pay?pa=yourname@upi&pn=JobHunter%20AI&cu=INR",
+  pro_contact_email: "becalm4now@gmail.com",
   filed_sites: {},
   email_alerts: [],
   logs: [],
@@ -2031,15 +2007,14 @@ function esc(str) {
 }
 
 function openUpgradeModal(featureLabel) {
-  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — Upgraded Version`;
+  const contactEmail = state.pro_contact_email || "becalm4now@gmail.com";
+  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — PRO Access`;
   document.getElementById("upgradeDesc").textContent =
-    `"${featureLabel}" is part of the upcoming upgraded release of JobHunter AI.`;
-  const upiId = state.upi_id || "yourname@upi";
-  const amt = state.upi_amount ? `• Amount: ₹${state.upi_amount}` : "";
-  document.getElementById("upiIdDisplay").textContent = upiId;
-  document.getElementById("upiAmountDisplay").textContent = amt;
-  document.getElementById("upiProceedLink").href =
-    state.upi_uri || `upi://pay?pa=${encodeURIComponent(upiId)}&pn=JobHunter%20AI&cu=INR`;
+    `"${featureLabel}" is a PRO feature in JobHunter AI.`;
+  document.getElementById("proEmailDisplay").textContent = contactEmail;
+  const subj = encodeURIComponent(`JobHunter AI PRO Access — ${featureLabel}`);
+  const body = encodeURIComponent(`Hi,\n\nI am interested in PRO access for ${featureLabel} in JobHunter AI. Please share the payment UPI ID.\n`);
+  document.getElementById("proMailtoLink").href = `mailto:${encodeURIComponent(contactEmail)}?subject=${subj}&body=${body}`;
   document.getElementById("upgradeModal").classList.add("open");
 }
 
@@ -2455,10 +2430,10 @@ document.getElementById("closeUpgradeBtn").addEventListener("click", () => {
   document.getElementById("upgradeModal").classList.remove("open");
 });
 
-document.getElementById("copyUpiBtn").addEventListener("click", async () => {
-  const upiId = document.getElementById("upiIdDisplay").textContent || "";
-  try { await navigator.clipboard.writeText(upiId); } catch {}
-  showToast("UPI ID copied!");
+document.getElementById("copyProEmailBtn").addEventListener("click", async () => {
+  const emailAddr = document.getElementById("proEmailDisplay").textContent || "becalm4now@gmail.com";
+  try { await navigator.clipboard.writeText(emailAddr); } catch {}
+  showToast("Email copied!");
 });
 
 document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
