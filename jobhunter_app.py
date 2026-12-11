@@ -3,6 +3,7 @@ import email
 import html
 import imaplib
 import json
+import mimetypes
 import os
 import re
 import socket
@@ -17,6 +18,7 @@ from datetime import datetime
 from email.header import decode_header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -31,23 +33,35 @@ try:
 except ImportError:
     openpyxl = None
 
-LIVE_SITE_URL = "https://jobhunter-ai-app.onrender.com/"
+try:
+    from PIL import Image, ImageChops
+except ImportError:
+    Image = None
+    ImageChops = None
+
 
 # ==========================================
 # 1. PORTABLE PATHS & USER CONFIGURATION
 # ==========================================
-
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(APP_DIR, "jobhunter_data")
 DEFAULT_RESUMES_DIR = os.path.join(DATA_DIR, "resumes")
-
 CONFIG_FILE = os.path.join(DATA_DIR, "user_config.json")
 APPLIED_LOG_FILE = os.path.join(DATA_DIR, "applied_jobs.json")
 FILED_SITES_FILE = os.path.join(DATA_DIR, "autofill_sites.json")
 CUSTOM_SITES_FILE = os.path.join(DATA_DIR, "custom_sites.json")
 EMAIL_ALERTS_FILE = os.path.join(DATA_DIR, "company_email_alerts.json")
 EXCEL_TRACKER_FILE = os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx")
+ASSETLINKS_PRIMARY = os.path.join(DATA_DIR, "assetlinks.json")
+ASSETLINKS_ROOT = os.path.join(APP_DIR, "assetlinks.json")
+MANIFEST_FILE = os.path.join(APP_DIR, "manifest.json")
+OFFLINE_FILE = os.path.join(APP_DIR, "offline.html")
 
+APP_TAGLINE = (
+    "Stop losing track of opportunities!"      
+    "Still job hunting the old-fashioned way? Apply smarter, automate the boring stuff, "
+    "track every opportunity, and stay one step ahead—all with one app!"
+)
 
 def load_local_env(env_path: str) -> None:
     if not os.path.exists(env_path):
@@ -70,6 +84,9 @@ def load_local_env(env_path: str) -> None:
 load_local_env(os.path.join(DATA_DIR, ".env"))
 load_local_env(os.path.join(APP_DIR, ".env"))
 
+PRO_CONTACT_EMAIL = os.getenv("PRO_CONTACT_EMAIL", "").strip() or "becalm4now@gmail.com"
+
+
 DEFAULT_USER_CONFIG = {
     "name": "",
     "first_name": "",
@@ -78,40 +95,144 @@ DEFAULT_USER_CONFIG = {
     "phone": "",
     "linkedin": "",
     "full_location": "India (Remote)",
-    "resumes_dir": DEFAULT_RESUMES_DIR,
-    "gmail_app_password": "",
+    "resumes_dir": "",
 }
+
+CURATED_PORTALS = [
+    ("Naukri", "https://www.naukri.com/"),
+    ("LinkedIn", "https://www.linkedin.com/jobs/"),
+    ("Indeed", "https://www.indeed.com/"),
+    ("Foundit", "https://www.foundit.in/"),
+    ("Wellfound", "https://wellfound.com/jobs"),
+    ("Instahyre", "https://www.instahyre.com/"),
+    ("Internshala", "https://internshala.com/"),
+    ("Glassdoor", "https://www.glassdoor.com/Job/index.htm"),
+    ("We Work Remotely", "https://weworkremotely.com/"),
+    ("Cutshort / IIMJobs", "https://cutshort.io/"),
+]
+
+DEFAULT_MANIFEST = {
+    "name": "JobHunter AI",
+    "short_name": "JobHunter AI",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#0f172a",
+    "theme_color": "#0f172a",
+    "description": APP_TAGLINE,
+    "icons": [
+        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    ],
+}
+
+OFFLINE_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Offline — JobHunter AI</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 2rem; display: grid; place-items: center; min-height: 100vh; }
+    .card { max-width: 480px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 1.75rem; }
+    h1 { margin: 0 0 0.5rem; font-size: 1.35rem; }
+    p { color: #cbd5e1; line-height: 1.5; margin: 0 0 1.25rem; }
+    .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+    button, a { display: inline-block; background: #38bdf8; color: #0f172a; font-weight: 600; text-decoration: none; border: none; border-radius: 8px; padding: 0.65rem 1rem; cursor: pointer; }
+    a.secondary { background: #334155; color: #f8fafc; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>You are currently offline</h1>
+    <p>JobHunter AI couldn't reach the network. Reconnect to fetch live boards or check inbox replies, or return to your workspace.</p>
+    <div class="actions">
+      <button type="button" onclick="location.reload()">Try Again</button>
+      <a class="secondary" href="/">Home</a>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+PRIVACY_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0b1120" />
+  <title>Privacy Policy — JobHunter AI</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 2rem 1rem; line-height: 1.65; }
+    main { max-width: 860px; margin: 0 auto; background: #111827; border: 1px solid #1f2937; border-radius: 16px; padding: 2rem; }
+    h1 { margin-top: 0; color: #f8fafc; font-size: 1.85rem; }
+    h2 { color: #38bdf8; font-size: 1.15rem; margin-top: 1.6rem; }
+    ul { padding-left: 1.25rem; }
+    li { margin-bottom: 0.45rem; }
+    a { color: #7dd3fc; }
+    .meta { color: #94a3b8; font-size: 0.9rem; margin-bottom: 1.25rem; }
+    .top-link { display: inline-block; margin-bottom: 1rem; color: #38bdf8; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="top-link" href="/">&larr; Back to JobHunter AI</a>
+    <h1>Privacy Policy for JobHunter AI</h1>
+    <div class="meta">Last updated: December 10, 2026 &bull; App: JobHunter AI</div>
+    <p>JobHunter AI helps job seekers discover opportunities, match resumes, prepare application auto-fill details, track applications, and monitor optional inbox replies. We do not sell personal profile data or resumes to third-party data brokers.</p>
+    <h2>1. Information Handled</h2>
+    <ul>
+      <li><strong>Profile &amp; Auto-Fill Data:</strong> Name, email, phone, LinkedIn URL, location, and auto-fill snippets you configure for job applications.</li>
+      <li><strong>Resumes &amp; Tracker Records:</strong> Resumes in your configured folder, application history, saved auto-fill sites, and tracker logs.</li>
+      <li><strong>Optional Inbox Reply Alerts:</strong> When environment credentials are configured for inbox checks, message headers are inspected to match replies against tracked companies and roles.</li>
+      <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
+    </ul>
+    <h2>2. External Job Portals &amp; Pro Features</h2>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
+    <h2>3. Data Control &amp; Contact</h2>
+        <p>You can update or clear saved profile settings, resumes, and tracker files in your configured data directory (such as <code>jobhunter_data/</code>), or reset session state in your browser. Please note that on ephemeral cloud hosting (such as standard Render instances), local files in the data directory may reset when the service restarts or redeploys unless persistent storage is configured.</p>
+        <p>For questions, data requests, or Pro inquiries, contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a> or email <strong>becalm4now@gmail.com</strong>.</p>
+     </main>
+    </body>
+</html>
+"""
 
 
 def load_user_config() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
-    os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     cfg = dict(DEFAULT_USER_CONFIG)
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 saved = json.load(f)
                 if isinstance(saved, dict):
-                    cfg.update({k: v for k, v in saved.items() if v is not None})
+                    for k, v in saved.items():
+                        if k in DEFAULT_USER_CONFIG and v is not None:
+                            cfg[k] = v
         except Exception:
             pass
-    if not cfg.get("resumes_dir"):
-        cfg["resumes_dir"] = DEFAULT_RESUMES_DIR
+    cfg["resumes_dir"] = (cfg.get("resumes_dir") or "").strip()
     return cfg
 
 
 def save_user_config(cfg: dict) -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
-    full_name = (cfg.get("name") or "").strip()
+    clean_cfg = dict(DEFAULT_USER_CONFIG)
+    for k in DEFAULT_USER_CONFIG:
+        if k in cfg and cfg[k] is not None:
+            clean_cfg[k] = cfg[k]
+    full_name = (clean_cfg.get("name") or "").strip()
     parts = full_name.split()
-    cfg["first_name"] = parts[0] if parts else ""
-    cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
-    resumes_dir = (cfg.get("resumes_dir") or "").strip() or DEFAULT_RESUMES_DIR
-    cfg["resumes_dir"] = resumes_dir
-    os.makedirs(resumes_dir, exist_ok=True)
+    clean_cfg["first_name"] = parts[0] if parts else ""
+    clean_cfg["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
+    resumes_dir = (clean_cfg.get("resumes_dir") or "").strip()
+    clean_cfg["resumes_dir"] = resumes_dir
+    if resumes_dir:
+        os.makedirs(resumes_dir, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
-    return cfg
+        json.dump(clean_cfg, f, indent=2)
+    return clean_cfg
 
 
 HEADERS = {
@@ -122,83 +243,74 @@ HEADERS = {
     "Accept": "application/json, text/plain, application/xml, text/xml, */*",
 }
 
+
 # ==========================================
 # 2. SCORING & ELIGIBILITY CONFIGURATION
 # ==========================================
-
 MIN_COMPOSITE_SCORE = 75.0
 MIN_MUST_HAVE_SKILLS = 1
 MIN_TOTAL_SKILLS = 3
 
 INDIA_TERMS = [
-    "india", "hyderabad", "bengaluru", "bangalore", "mumbai",
-    "pune", "chennai", "delhi", "ncr", "gurgaon", "gurugram",
-    "noida", "kolkata", "apac", "asia pacific", "asia",
-    "ist", "utc+5:30", "gmt+5:30",
+    "india", "hyderabad", "bengaluru", "bangalore", "mumbai", "pune",
+    "chennai", "delhi", "ncr", "gurgaon", "gurugram", "noida", "kolkata",
+    "apac", "asia pacific", "asia", "ist", "utc+5:30", "gmt+5:30",
 ]
-
 GLOBAL_REMOTE_TERMS = [
     "anywhere", "global", "worldwide", "work from anywhere", "international",
 ]
-
 NON_INDIA_LOCATIONS = [
-    "north america", "americas", "namer", "latam", "latin america", "emea", "europe",
-    "eu only", "eea", "uk & ireland", "anz", "mena", "africa",
+    "north america", "americas", "namer", "latam", "latin america",
+    "emea", "europe", "eu only", "eea", "uk & ireland", "anz", "mena", "africa",
     "us only", "u.s. only", "usa only", "cet", "est", "pst", "cst", "mst",
     "usa", "u.s.a", "u.s.", "united states", "canada", "mexico", "brazil",
     "argentina", "colombia", "chile", "uk", "united kingdom", "england",
-    "scotland", "ireland", "germany", "france", "spain", "italy",
-    "netherlands", "poland", "bulgaria", "romania", "portugal", "sweden",
-    "norway", "denmark", "finland", "switzerland", "austria", "belgium",
-    "ukraine", "philippines", "singapore", "japan", "china", "south korea",
-    "australia", "new zealand", "nigeria", "south africa", "kenya", "egypt",
-    "uae", "dubai", "saudi arabia", "israel",
-    "san francisco", "new york", "austin", "seattle", "boston", "chicago",
-    "los angeles", "denver", "atlanta", "arlington", "london", "berlin",
-    "toronto", "vancouver", "sydney", "melbourne", "tokyo", "manila", "cupertino",
+    "scotland", "ireland", "germany", "france", "spain", "italy", "netherlands",
+    "poland", "bulgaria", "romania", "portugal", "sweden", "norway", "denmark",
+    "finland", "switzerland", "austria", "belgium", "ukraine", "philippines",
+    "singapore", "japan", "china", "south korea", "australia", "new zealand",
+    "nigeria", "south africa", "kenya", "egypt", "uae", "dubai", "saudi arabia",
+    "israel", "san francisco", "new york", "austin", "seattle", "boston",
+    "chicago", "los angeles", "denver", "atlanta", "arlington", "london",
+    "berlin", "toronto", "vancouver", "sydney", "melbourne", "tokyo", "manila",
+    "cupertino",
 ]
-
 NON_INDIA_AUTH_PHRASES = [
     "authorized to work in the us", "authorized to work in the u.s",
     "authorized to work in the united states", "us work authorization",
-    "u.s. work authorization", "must reside in the us",
-    "must reside in the u.s", "must reside in the united states",
-    "based in the us", "based in the u.s", "based in the united states",
-    "us citizens only", "u.s. citizens only", "us residents only",
-    "must be located in the us", "must be located in the united states",
+    "u.s. work authorization", "must reside in the us", "must reside in the u.s",
+    "must reside in the united states", "based in the us", "based in the u.s",
+    "based in the united states", "us citizens only", "u.s. citizens only",
+    "us residents only", "must be located in the us", "must be located in the united states",
     "eligible to work in the uk", "right to work in the uk",
     "based in canada", "reside in canada", "hybrid",
 ]
-
 EXCLUDED_TITLES = [
-    "ux research", "machine learning", "ml/algos",
-    "drg", "medical coding", "nurse", "physician", "slovak",
+    "ux research", "machine learning", "ml/algos", "drg", "medical coding",
+    "nurse", "physician", "slovak",
 ]
-
 TARGET_TITLES = [
     "quality assurance", "qa", "operations", "compliance", "audit", "auditor",
-    "risk", "data analyst", "data analytics", "business analyst", "business intelligence",
-    "bi developer", "bi analyst", "power bi", "dashboard", "project manager",
-    "program manager", "product owner", "scrum", "supply chain",
-    "process improvement", "trust", "governance", "research", "insights",
-    "reporting analyst", "analytics engineer", "data scientist",
+    "risk", "data analyst", "data analytics", "business analyst",
+    "business intelligence", "bi developer", "bi analyst", "power bi",
+    "dashboard", "project manager", "program manager", "product owner", "scrum",
+    "supply chain", "process improvement", "trust", "governance", "research",
+    "insights", "reporting analyst", "analytics engineer", "data scientist",
 ]
-
 MUST_HAVE_SKILLS = [
     "sql", "excel", "power bi", "audit", "quality assurance", "root cause",
     "operations", "kpi", "supply chain", "six sigma", "iso", "dax", "power query",
 ]
-
 BONUS_SKILLS = [
     "python", "pandas", "agile", "scrum", "stakeholder", "dashboard",
     "reporting", "data visualization", "data cleaning", "requirements",
     "surveillance", "governance", "risk", "analysis", "statistical",
     "research", "business intelligence", "process improvement",
 ]
-
 SENIORITY_KEYWORDS = [
-    "leadership", "senior", "lead", "manager", "director", "cross-functional",
-    "process improvement", "delivery", "strategy", "stakeholder management",
+    "leadership", "senior", "lead", "manager", "director",
+    "cross-functional", "process improvement", "delivery", "strategy",
+    "stakeholder management",
 ]
 
 GREENHOUSE_BOARDS = {
@@ -227,7 +339,6 @@ GREENHOUSE_BOARDS = {
     "Invisible Tech": "invisible",
     "Verra": "verra",
 }
-
 LEVER_BOARDS = {
     "Workera": "workera",
     "UserGems": "usergems",
@@ -239,7 +350,6 @@ LEVER_BOARDS = {
     "Clipboard Health": "clipboardhealth",
     "LeadSimple": "leadsimple",
 }
-
 ASHBY_BOARDS = {
     "Census": "census",
     "Sorcero": "sorcero",
@@ -252,7 +362,6 @@ ASHBY_BOARDS = {
     "Xapo Bank": "xapobank",
     "Study.com": "study",
 }
-
 WORKDAY_BOARDS = [
     ("Cengage Group", "cengage.wd5.myworkdayjobs.com", "cengage", "CengageNorthAmericaCareers"),
     ("McGraw Hill", "mheducation.wd5.myworkdayjobs.com", "mheducation", "MHE_Careers"),
@@ -263,9 +372,69 @@ WORKDAY_BOARDS = [
 
 
 # ==========================================
-# 3. PERSISTENT STORAGE: APPLIED, FILED SITES & EXCEL
+# 3. PWA, ICON & STORE ASSET HELPERS
 # ==========================================
+def resolve_assetlinks_bytes() -> bytes:
+    for candidate in (ASSETLINKS_PRIMARY, ASSETLINKS_ROOT):
+        if os.path.isfile(candidate):
+            try:
+                with open(candidate, "rb") as f:
+                    content = f.read().strip()
+                    if content:
+                        return content
+            except Exception:
+                pass
+    return b"[]"
 
+
+def load_manifest_bytes() -> bytes:
+    if os.path.isfile(MANIFEST_FILE):
+        try:
+            with open(MANIFEST_FILE, "rb") as f:
+                content = f.read().strip()
+                if content:
+                    return content
+        except Exception:
+            pass
+    return json.dumps(DEFAULT_MANIFEST, indent=2).encode("utf-8")
+
+
+def load_offline_bytes() -> bytes:
+    if os.path.isfile(OFFLINE_FILE):
+        try:
+            with open(OFFLINE_FILE, "rb") as f:
+                content = f.read().strip()
+                if content:
+                    return content
+        except Exception:
+            pass
+    return OFFLINE_HTML.encode("utf-8")
+
+
+def auto_crop_white_border_icons(sizes=(192, 512)) -> None:
+    if Image is None or ImageChops is None:
+        return
+    for size in sizes:
+        icon_path = os.path.join(APP_DIR, f"icon-{size}.png")
+        if not os.path.isfile(icon_path):
+            continue
+        try:
+            with Image.open(icon_path) as img:
+                rgba = img.convert("RGBA")
+                corner = rgba.getpixel((0, 0))
+                bg = Image.new("RGBA", rgba.size, corner if corner[3] > 200 else (255, 255, 255, 255))
+                diff = ImageChops.difference(rgba, bg)
+                bbox = diff.getbbox()
+                if bbox:
+                    cropped = rgba.crop(bbox).resize((size, size), Image.Resampling.LANCZOS)
+                    cropped.save(icon_path, format="PNG")
+        except Exception:
+            continue
+
+
+# ==========================================
+# 4. PERSISTENT STORAGE: APPLIED, FILED SITES & EXCEL
+# ==========================================
 def normalize_job_id(title: str, company: str, url: str = "") -> str:
     clean_url = (url or "").split("?")[0].strip().lower()
     if clean_url and clean_url != "#":
@@ -317,7 +486,6 @@ def load_applied_history() -> set[str]:
 def save_applied_history_from_jobs(jobs: list[dict]) -> None:
     os.makedirs(DATA_DIR, exist_ok=True)
     history = load_applied_records()
-
     for j in jobs:
         if j.get("applied"):
             meta = {
@@ -331,7 +499,6 @@ def save_applied_history_from_jobs(jobs: list[dict]) -> None:
             }
             history[normalize_job_id(j.get("title", ""), j.get("company", ""), j.get("applyUrl", ""))] = meta
             history[normalize_job_id(j.get("title", ""), j.get("company", ""), "")] = meta
-
     with open(APPLIED_LOG_FILE, "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)
 
@@ -360,7 +527,6 @@ def record_filed_site(job: dict, user_cfg: dict) -> dict[str, dict]:
     domain = extract_site_domain(job.get("applyUrl", ""))
     if domain:
         existing = sites.get(domain, {})
-        safe_profile = {k: v for k, v in user_cfg.items() if k != "gmail_app_password"}
         sites[domain] = {
             "domain": domain,
             "company": job.get("company", existing.get("company", "")),
@@ -369,7 +535,7 @@ def record_filed_site(job: dict, user_cfg: dict) -> dict[str, dict]:
             "resume_used": job.get("resumeFile", ""),
             "jd_url": job.get("applyUrl", ""),
             "role_title": job.get("title", ""),
-            "profile_snapshot": safe_profile,
+            "profile_snapshot": dict(user_cfg),
         }
         save_filed_sites(sites)
     return sites
@@ -395,39 +561,115 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    os.makedirs(resumes_dir, exist_ok=True)
+    clean_dir = (resumes_dir or "").strip()
+    if not clean_dir:
+        return []
     try:
+        os.makedirs(clean_dir, exist_ok=True)
         return sorted(
-            f for f in os.listdir(resumes_dir)
-            if os.path.isfile(os.path.join(resumes_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
+            f for f in os.listdir(clean_dir)
+            if os.path.isfile(os.path.join(clean_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx"))
         )
     except Exception:
         return []
 
 
 def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
-    if not resume_file:
+    clean_file = os.path.basename((resume_file or "").strip())
+    clean_dir = (resumes_dir or "").strip()
+    if not clean_file or not clean_dir:
         return ""
-    for folder in (resumes_dir, DEFAULT_RESUMES_DIR, DATA_DIR):
-        candidate = os.path.join(folder, resume_file)
-        if os.path.exists(candidate):
-            return candidate
+    candidate = os.path.join(clean_dir, clean_file)
+    if os.path.isfile(candidate):
+        return candidate
     return ""
+
+
+def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 2500) -> str:
+    path = resolve_resume_path(resume_file, resumes_dir)
+    if not path or not os.path.isfile(path):
+        return f"Resume filename: {resume_file or 'Not uploaded yet'}"
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(max_chars * 4)
+        text = re.sub(r"[^\x20-\x7E\n\r\t]+", " ", raw.decode("utf-8", errors="ignore"))
+        text = re.sub(r"\s+", " ", text).strip()
+        return text[:max_chars] if text else f"Resume file on disk: {resume_file}"
+    except Exception:
+        return f"Resume file on disk: {resume_file}"
+
+
+def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
+    title = job.get("title", "Target Role")
+    company = job.get("company", "Target Company")
+    jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
+    resume_file = job.get("resumeFile") or "No resume file uploaded"
+    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""))
+    matched = [s.get("name", "") for s in (job.get("matchedSkills") or []) if s.get("name")]
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if genai and api_key:
+        try:
+            client = genai.Client(api_key=api_key)
+            if mode == "mock_test":
+                prompt = (
+                    f"Create a targeted 8-question Mock Test to crack the '{title}' role at '{company}'.\n"
+                    f"Base every question directly on this Job Description and the candidate's Resume ({resume_file}).\n"
+                    f"Include 5 multiple-choice/scenario questions and 3 practical problem-solving questions, followed by an Answer Key & brief rationale.\n\n"
+                    f"JOB DESCRIPTION:\n{jd_text[:3000]}\n\nRESUME CONTEXT:\n{resume_excerpt[:2000]}"
+                )
+            else:
+                prompt = (
+                    f"Generate tailored Interview Prep for the '{title}' role at '{company}'.\n"
+                    f"Compare the Job Description against the candidate's Resume ({resume_file}) and matched skills ({', '.join(matched)}).\n"
+                    f"Provide: (1) Top alignment strengths from the resume, (2) Potential skill/experience probes, and "
+                    f"(3) 6 high-probability interview questions with concise STAR-method talking points.\n\n"
+                    f"JOB DESCRIPTION:\n{jd_text[:3000]}\n\nRESUME CONTEXT:\n{resume_excerpt[:2000]}"
+                )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            if resp and resp.text:
+                return resp.text.strip()
+        except Exception:
+            pass
+
+    skills_str = ", ".join(matched) if matched else "core domain & analytical skills"
+    if mode == "mock_test":
+        return (
+            f"MOCK TEST TO CRACK — {title} ({company})\n"
+            f"Resume Used: {resume_file} | Focus Areas: {skills_str}\n\n"
+            f"Q1 (Scenario): A key metric tied to {skills_str} drops unexpectedly in production. What is your first 3-step root-cause diagnostic?\n"
+            f"Q2 (Data/Logic): How do you validate data accuracy and edge cases before sharing findings with stakeholders?\n"
+            f"Q3 (Prioritization): You receive two urgent requests for {title} deliverables with conflicting deadlines. How do you triage?\n"
+            f"Q4 (Process/Quality): How do you prevent a recurring operational or reporting error from happening a second time?\n"
+            f"Q5 (Stakeholder Alignment): A non-technical stakeholder pushes for an unverified conclusion—how do you respond?\n\n"
+            f"ANSWER KEY & GUIDANCE:\n"
+            f"- Emphasize measurable outcomes, structured root-cause analysis (5 Whys / data checks), clear trade-offs, and proactive communication grounded in {resume_file}."
+        )
+
+    return (
+        f"INTERVIEW PREP — {title} ({company})\n"
+        f"Resume Used: {resume_file} | Matched Skills: {skills_str}\n\n"
+        f"1. Leverage Your Resume ({resume_file}):\n"
+        f"   Highlight concrete impact around {skills_str} and connect past projects directly to the JD requirements.\n\n"
+        f"2. Likely Questions & STAR Angle:\n"
+        f"   - 'Walk me through a time you solved a complex problem using {skills_str}.' -> Situation, metric/baseline, action taken, quantified result.\n"
+        f"   - 'How do you handle ambiguous requirements or shifting priorities?' -> Clarify goals early, set milestones, communicate risks.\n"
+        f"   - 'Tell me about a mistake or audit/quality gap you caught.' -> Own the gap, explain root cause fix, show preventive safeguard.\n\n"
+        f"3. JD Snapshot:\n{summarize_jd_bullets(jd_text, job.get('matchedSkills'), max_bullets=4)}"
+    )
 
 
 def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None, max_bullets: int = 5) -> str:
     text = re.sub(r"\s+", " ", (raw_desc or "")).strip()
     if not text:
         return "• Details available via JD Link."
-
     raw_parts = re.split(r"(?<=[.!?])\s+|\s+[•▪●\-–]\s+|\s*\|\s*", text)
     priority_terms = (
         "responsib", "require", "qualif", "experience", "develop", "build",
         "analy", "manage", "lead", "design", "sql", "python", "excel",
         "power bi", "dashboard", "kpi", "audit", "quality", "stakeholder",
-        "report", "data", "degree", "years", "collaborat", "implement", "support"
+        "report", "data", "degree", "years", "collaborat", "implement", "support",
     )
-
     scored_sentences = []
     seen_norm = set()
     for part in raw_parts:
@@ -441,41 +683,27 @@ def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None
         if norm_key in seen_norm:
             continue
         seen_norm.add(norm_key)
-
         score = sum(1 for term in priority_terms if term in low)
         scored_sentences.append((score, s))
-
     scored_sentences.sort(key=lambda x: x[0], reverse=True)
     chosen = [s for _, s in scored_sentences[:max_bullets]]
-
     if not chosen:
         fallback = text[:240].rsplit(" ", 1)[0]
         chosen = [fallback + ("..." if len(text) > 240 else "")]
-
     bullets = [f"• {item.rstrip('.')}" for item in chosen]
     if matched_skills:
         skill_names = [s["name"].upper() if len(s["name"]) <= 3 else s["name"].title() for s in matched_skills[:6]]
         if skill_names:
             bullets.append(f"• Key Skills: {', '.join(skill_names)}")
-
     return "\n".join(bullets[:max_bullets])
 
 
 def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
     os.makedirs(DATA_DIR, exist_ok=True)
     headers = [
-        "Status",
-        "Applied Timestamp",
-        "Company",
-        "Role Title",
-        "Platform",
-        "Location",
-        "Eligibility",
-        "Composite Score",
-        "Resume Link",
-        "Previously Filed Site",
-        "Key JD Highlights (Bullets)",
-        "JD Link",
+        "Status", "Applied Timestamp", "Company", "Role Title", "Platform",
+        "Location", "Eligibility", "Composite Score", "Resume Link",
+        "Previously Filed Site", "Key JD Highlights (Bullets)", "JD Link",
     ]
     rows = []
     for j in jobs:
@@ -509,7 +737,6 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
         ws = wb.active
         ws.title = "Job Tracker"
         ws.append(headers)
-
         header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
         header_font = Font(color="FFFFFF", bold=True)
         applied_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
@@ -529,12 +756,10 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
                 cell.alignment = Alignment(vertical="top", wrap_text=(c_idx == 11))
                 if row_vals[0] == "Applied":
                     cell.fill = applied_fill
-
             if item["resume_uri"]:
                 res_cell = ws.cell(row=r_idx, column=9)
                 res_cell.hyperlink = item["resume_uri"]
                 res_cell.font = link_font
-
             if item["jd_url"]:
                 jd_cell = ws.cell(row=r_idx, column=12)
                 jd_cell.hyperlink = item["jd_url"]
@@ -546,7 +771,6 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
         }
         for col_letter, width in col_widths.items():
             ws.column_dimensions[col_letter].width = width
-
         wb.save(EXCEL_TRACKER_FILE)
         return EXCEL_TRACKER_FILE
     else:
@@ -559,9 +783,8 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
 
 
 # ==========================================
-# 4. COMPANY REPLY EMAIL ALERT MONITOR (IMAP)
+# 5. COMPANY REPLY EMAIL ALERT MONITOR (IMAP)
 # ==========================================
-
 def _decode_mime_str(raw_val: str) -> str:
     if not raw_val:
         return ""
@@ -585,15 +808,13 @@ def _register_company_lookup(company_map: dict, company: str, title: str, apply_
         "resume_file": (resume_file or "").strip(),
         "is_applied": is_applied,
     }
-
     keys_to_add = []
     if len(comp) >= 3 and "client" not in comp.lower() and "employer" not in comp.lower():
         keys_to_add.append(comp.lower())
-
     generic_ats = (
         "greenhouse", "lever", "ashby", "workday", "remotive", "remoteok",
         "jobicy", "himalayas", "workingnomads", "freelancer", "guru",
-        "truelancer", "arbeitnow", "remote.co"
+        "truelancer", "arbeitnow", "remote.co",
     )
     if dom:
         if "/" in dom:
@@ -604,8 +825,8 @@ def _register_company_lookup(company_map: dict, company: str, title: str, apply_
             root_dom = dom.split(".")[0]
             if len(root_dom) >= 3:
                 keys_to_add.append(root_dom.lower())
-                if not entry["company"]:
-                    entry["company"] = root_dom.capitalize()
+        if not entry["company"]:
+            entry["company"] = dom.split(".")[0].capitalize()
 
     for k in keys_to_add:
         existing = company_map.get(k)
@@ -614,42 +835,27 @@ def _register_company_lookup(company_map: dict, company: str, title: str, apply_
 
 
 def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
-    app_pwd = (user_cfg.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD", "")).strip()
+    app_pwd = os.getenv("GMAIL_APP_PASSWORD", "").strip()
     imap_user = (user_cfg.get("email") or os.getenv("GMAIL_USER", "")).strip()
     if not app_pwd or not imap_user:
         return []
 
     company_map: dict[str, dict] = {}
-
     for j in jobs:
         _register_company_lookup(
-            company_map,
-            j.get("company", ""),
-            j.get("title", ""),
-            j.get("applyUrl", ""),
-            j.get("resumeFile", ""),
-            is_applied=bool(j.get("applied")),
+            company_map, j.get("company", ""), j.get("title", ""),
+            j.get("applyUrl", ""), j.get("resumeFile", ""), is_applied=bool(j.get("applied")),
         )
-
     for dom, info in load_filed_sites().items():
         _register_company_lookup(
-            company_map,
-            info.get("company", ""),
-            info.get("role_title", ""),
-            info.get("jd_url", f"https://{dom}"),
-            info.get("resume_used", ""),
-            is_applied=True,
+            company_map, info.get("company", ""), info.get("role_title", ""),
+            info.get("jd_url", f"https://{dom}"), info.get("resume_used", ""), is_applied=True,
         )
-
     for _, rec in load_applied_records().items():
         if isinstance(rec, dict) and (rec.get("company") or rec.get("applyUrl")):
             _register_company_lookup(
-                company_map,
-                rec.get("company", ""),
-                rec.get("title", ""),
-                rec.get("applyUrl", ""),
-                rec.get("resumeFile", ""),
-                is_applied=True,
+                company_map, rec.get("company", ""), rec.get("title", ""),
+                rec.get("applyUrl", ""), rec.get("resumeFile", ""), is_applied=True,
             )
 
     if not company_map:
@@ -673,8 +879,8 @@ def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
                 subject = _decode_mime_str(msg.get("Subject", ""))
                 date_str = _decode_mime_str(msg.get("Date", ""))
                 msg_id = _decode_mime_str(msg.get("Message-ID", "")) or f"{sender}:{subject}"
-
                 haystack = f"{sender} {subject}".lower()
+
                 matched_info = None
                 for key, info in company_map.items():
                     if re.search(rf"\b{re.escape(key)}\b", haystack):
@@ -706,9 +912,8 @@ def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
 
 
 # ==========================================
-# 5. LIVE 100% FREE JOB & FREELANCE FETCHERS
+# 6. LIVE 100% FREE JOB & FREELANCE FETCHERS
 # ==========================================
-
 def clean(text: str) -> str:
     text = re.sub(r"<[^>]+>", " ", text or "")
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
@@ -789,11 +994,7 @@ def from_jobicy() -> list[dict]:
     jobs = []
     for industry in ["data-science", "business", "management"]:
         try:
-            r = requests.get(
-                f"https://jobicy.com/api/v2/remote-jobs?count=50&industry={industry}",
-                headers=HEADERS,
-                timeout=15,
-            )
+            r = requests.get(f"https://jobicy.com/api/v2/remote-jobs?count=50&industry={industry}", headers=HEADERS, timeout=15)
             r.raise_for_status()
             for j in r.json().get("jobs", []):
                 jobs.append({
@@ -1048,9 +1249,8 @@ def from_workday() -> list[dict]:
 
 
 # ==========================================
-# 6. SCORING, AUTOMATIC RESUME MATCHING & CUSTOM SCRAPER
+# 7. SCORING, AUTOMATIC RESUME MATCHING & CUSTOM SCRAPER
 # ==========================================
-
 def _has_word(text: str, terms: list[str]) -> bool:
     for term in terms:
         pattern = r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])"
@@ -1084,7 +1284,6 @@ def match_best_resume_from_folder(combined_text: str, resumes_dir: str) -> str:
     if len(files) == 1:
         return files[0]
 
-    role_keywords = []
     if any(k in combined_text for k in ["power bi", "dashboard", "bi developer", "bi analyst", "visualization", "business intelligence"]):
         role_keywords = ["dashboard", "power", "bi", "visual", "analytics"]
     elif any(k in combined_text for k in ["project manager", "program manager", "business analyst", "product owner", "scrum"]):
@@ -1111,7 +1310,7 @@ def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict)
     desc = job.get("description", "")
     combined = f"{title} {desc[:600]}".lower()
 
-    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", DEFAULT_RESUMES_DIR))
+    resume_file = match_best_resume_from_folder(combined, user_cfg.get("resumes_dir", ""))
 
     if any(k in combined for k in ["power bi", "dashboard", "bi developer", "bi analyst", "visualization", "business intelligence"]):
         core_pitch = (
@@ -1136,7 +1335,6 @@ def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict)
 
     formatted = [s.upper() if len(s) <= 3 else s.title() for s in matched_skills[:6]]
     top_skills_str = ", ".join(formatted) if formatted else "Operations and Analysis"
-
     u_name = (user_cfg.get("name") or "Applicant").strip()
     contact_parts = [p for p in [user_cfg.get("phone"), user_cfg.get("email"), user_cfg.get("linkedin")] if (p or "").strip()]
     contact_line = " | ".join(contact_parts)
@@ -1147,7 +1345,8 @@ def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict)
         f"Your description highlights {top_skills_str}, which align directly with my background. "
         f"I am comfortable collaborating remotely and communicating insights clearly to both technical and leadership stakeholders.\n\n"
         f"I would welcome the opportunity to discuss how I can contribute to {company}.\n\n"
-        f"Sincerely,\n{u_name}" + (f"\n{contact_line}" if contact_line else "")
+        f"Sincerely,\n{u_name}"
+        + (f"\n{contact_line}" if contact_line else "")
     )
     return resume_file, cover_note
 
@@ -1158,17 +1357,22 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     title_lower = title.lower()
     full_text = f"{title_lower} {description.lower()}"
 
+    if any(bad in title_lower for bad in EXCLUDED_TITLES):
+        return None
+
+    is_ok, reason, opp_bonus = check_remote_india_eligibility(job)
     if not is_custom:
-        is_ok, reason, opp_bonus = check_remote_india_eligibility(job)
-        if not is_ok or any(bad in title_lower for bad in EXCLUDED_TITLES):
+        if not is_ok:
             return None
         title_hits = sum(1 for kw in TARGET_TITLES if _has_word(title_lower, [kw]))
         if title_hits == 0:
             return None
         title_score = 35.0
     else:
-        reason = "India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "Custom Site / Remote"
-        opp_bonus = 8
+        if not is_ok and _has_word(f"{(job.get('location') or '').lower()} {title_lower}", NON_INDIA_LOCATIONS):
+            return None
+        reason = reason if is_ok else ("India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "International / Global")
+        opp_bonus = opp_bonus if is_ok else 5
         title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 25.0
 
     matched_must = [kw for kw in MUST_HAVE_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
@@ -1177,18 +1381,16 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     if not is_custom:
         if len(matched_must) < MIN_MUST_HAVE_SKILLS or (len(matched_must) + len(matched_bonus)) < MIN_TOTAL_SKILLS:
             return None
-    elif not matched_must:
-        matched_must = ["operations"]
 
     raw_skill_points = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
     skill_score = round(min(45.0, (raw_skill_points / 9.0) * 45.0), 1)
-    if is_custom and skill_score < 25.0:
-        skill_score = 25.0
+    if is_custom and skill_score < 20.0:
+        skill_score = 20.0
 
     seniority_hits = sum(1 for kw in SENIORITY_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", full_text))
     seniority_score = round(min(20.0, (seniority_hits / 2.0) * 20.0), 1)
     if is_custom and seniority_score < 10.0:
-        seniority_score = 15.0
+        seniority_score = 10.0
 
     composite_score = round(title_score + skill_score + seniority_score, 1)
     if not is_custom and composite_score < MIN_COMPOSITE_SCORE:
@@ -1199,7 +1401,6 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     skills_chips = [{"name": s, "starred": True} for s in matched_must] + [
         {"name": s, "starred": False} for s in matched_bonus
     ]
-
     apply_url = job.get("url", "#")
     domain = extract_site_domain(apply_url)
 
@@ -1258,10 +1459,11 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
                     formatted = format_job_for_ui({
                         "title": it.get("title", "Operations & Analytics Role"),
                         "company": it.get("company") or company_guess,
-                        "location": it.get("location") or "Remote / Global",
+                        "location": it.get("location") or "International / Global",
                         "description": it.get("description") or it.get("title", ""),
                         "url": urllib.parse.urljoin(target_url, it.get("url") or target_url),
                         "source": f"AI Scrape ({domain})",
+                        "is_remote_board": True,
                     }, user_cfg, is_custom=True, custom_source_url=target_url)
                     if formatted:
                         results.append(formatted)
@@ -1282,10 +1484,11 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
             formatted = format_job_for_ui({
                 "title": clean_title,
                 "company": company_guess,
-                "location": "Remote / Global",
+                "location": "International / Global",
                 "description": clean_title,
                 "url": urllib.parse.urljoin(target_url, href),
                 "source": f"Custom Scrape ({domain})",
+                "is_remote_board": True,
             }, user_cfg, is_custom=True, custom_source_url=target_url)
             if formatted:
                 discovered.append(formatted)
@@ -1296,12 +1499,13 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
         page_title_m = re.search(r"<title>(.*?)</title>", raw_html, flags=re.I | re.S)
         page_title = clean(page_title_m.group(1)) if page_title_m else f"{company_guess} Careers"
         fallback = format_job_for_ui({
-            "title": f"Operations & Analytics Lead ({page_title[:45]})",
+            "title": f"{company_guess} — {page_title[:45]}",
             "company": company_guess,
-            "location": "Remote / Global",
-            "description": "operations sql power bi audit quality assurance leadership",
+            "location": "International / Global",
+            "description": page_title,
             "url": target_url,
             "source": f"Custom Scrape ({domain})",
+            "is_remote_board": True,
         }, user_cfg, is_custom=True, custom_source_url=target_url)
         if fallback:
             discovered.append(fallback)
@@ -1309,23 +1513,21 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
 
 
 # ==========================================
-# 7. APP STATE & PARALLEL PIPELINE RUNNER
+# 8. APP STATE & PARALLEL PIPELINE RUNNER
 # ==========================================
-
 INITIAL_CFG = load_user_config()
-
 APP_STATE = {
-    "user_config": {k: v for k, v in INITIAL_CFG.items() if k != "gmail_app_password"},
-    "has_gmail_password": bool(INITIAL_CFG.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD")),
+    "user_config": dict(INITIAL_CFG),
     "available_resumes": list_user_resumes(INITIAL_CFG["resumes_dir"]),
     "filed_sites": load_filed_sites(),
     "custom_sites": load_saved_custom_sites(),
+    "curated_portals": [{"name": n, "url": u} for n, u in CURATED_PORTALS],
+    "pro_contact_email": PRO_CONTACT_EMAIL,
     "jobs": [],
     "email_alerts": [],
     "logs": [],
     "fetching_boards": False,
 }
-
 USER_CONFIG_INTERNAL = dict(INITIAL_CFG)
 STATE_LOCK = threading.Lock()
 
@@ -1362,7 +1564,7 @@ def fetch_all_14_boards_worker() -> None:
         APP_STATE["fetching_boards"] = True
         cfg_snapshot = dict(USER_CONFIG_INTERNAL)
 
-    add_log("Fetching all 14 boards in parallel...")
+    add_log("Fetching all 14 free boards in parallel...")
     previously_applied = load_applied_history()
     filed_sites = load_filed_sites()
 
@@ -1417,10 +1619,8 @@ def fetch_all_14_boards_worker() -> None:
         item = format_job_for_ui(raw_job, cfg_snapshot, is_custom=False)
         if not item:
             continue
-
         if item.get("siteDomain") in filed_sites:
             item["previouslyFiledSite"] = True
-
         formatted_list.append(item)
 
     formatted_list.sort(key=lambda x: x["opportunityRank"], reverse=True)
@@ -1464,16 +1664,18 @@ def email_monitor_loop() -> None:
 
 
 # ==========================================
-# 8. UNIFIED MOBILE + PC PWA HTML UI
+# 9. UNIFIED MOBILE + PC PWA HTML UI
 # ==========================================
-
 DASHBOARD_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
-  <title>Jobs Hunter (PC &amp; Mobile)</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <title>JobHunter AI App (PC & Mobile)</title>
   <style>
     :root {
       --bg-page: #f4f6f9;
@@ -1489,23 +1691,19 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       --teal-resume-hover: #115e59;
       --amber-btn: #d97706;
     }
-
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: var(--bg-page); color: var(--text-main); padding: 16px; line-height: 1.45; }
     .container { max-width: 1200px; margin: 0 auto; }
-
-    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
-    .brand-left { display: flex; align-items: center; gap: 12px; }
-    .site-icon-link { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 999px; background: #fef2f2; border: 1px solid #fecaca; text-decoration: none; font-size: 20px; flex-shrink: 0; }
-    header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .brand-left { display: flex; align-items: center; gap: 14px; flex: 1 1 520px; }
+    .logo-frame { width: 84px; height: 84px; border-radius: 16px; overflow: hidden; background: #0f172a; flex-shrink: 0; display: block; padding: 0; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16); }
+    .app-logo { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.25); }
+    header h1 { font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
     header p { font-size: 0.82rem; color: var(--text-muted); }
-    .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; text-decoration: none; }
-
-    .cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 14px; }
-    .quick-card { display: block; text-decoration: none; color: inherit; background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 14px; transition: border-color 0.15s ease; }
-    .quick-card:hover { border-color: var(--primary-blue); }
-    .quick-card strong { display: block; font-size: 0.88rem; color: #0f172a; margin-bottom: 3px; }
-    .quick-card span { display: block; font-size: 0.78rem; color: var(--text-muted); }
+    .header-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .lan-badge { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; padding: 5px 10px; border-radius: 8px; font-size: 0.78rem; font-weight: 600; }
+    .privacy-link { color: #0f172a; font-size: 0.78rem; font-weight: 600; text-decoration: none; background: #fff; border: 1px solid #cbd5e1; padding: 5px 10px; border-radius: 8px; }
+    .privacy-link:hover { background: #f8fafc; }
 
     .alert-banner { display: none; background: #fef2f2; border: 2px solid #ef4444; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; color: #7f1d1d; }
     .alert-banner.visible { display: block; }
@@ -1520,7 +1718,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     .card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 14px; }
     .card h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #0f172a; }
-
     .grid-panels { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; margin-bottom: 14px; }
     .grid-panels .card { margin-bottom: 0; }
     @media (max-width: 860px) { .grid-panels { grid-template-columns: 1fr; } }
@@ -1528,15 +1725,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-bottom: 8px; }
     .field-wrap { display: flex; flex-direction: column; gap: 3px; }
     .field-wrap label { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
-
     .meta-line { font-size: 0.8rem; color: #334155; margin-bottom: 5px; }
     .meta-line strong { color: #0f172a; }
 
     .input-group { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-    input[type="text"], input[type="url"], input[type="email"], input[type="password"], select {
+    input[type="text"], input[type="url"], input[type="email"], select {
       padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.83rem; background: #fff; outline: none; flex: 1; min-width: 140px;
     }
-
     .btn { border: none; padding: 8px 13px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: 0.15s; white-space: nowrap; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-blue { background: var(--primary-blue); color: #fff; }
@@ -1548,15 +1743,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-amber { background: var(--amber-btn); color: #fff; }
     .btn-outline { background: #fff; color: var(--text-main); border: 1px solid #cbd5e1; }
     .btn-outline:hover { background: #f8fafc; }
-
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+
+    .pro-badge { background: #fef08a; color: #854d0e; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 999px; letter-spacing: 0.4px; }
+    .portal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .select-all-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; color: #334155; cursor: pointer; }
+    .portal-check-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; font-weight: 600; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 4px 10px; border-radius: 999px; cursor: pointer; user-select: none; transition: 0.15s; }
+    .portal-check-chip:has(input:checked) { background: #dbeafe; border-color: #2563eb; color: #1e3a8a; }
+    .portal-check-chip input[type="checkbox"] { cursor: pointer; accent-color: #2563eb; }
+    .portal-ext-link { color: inherit; text-decoration: none; font-weight: 700; }
+    .portal-ext-link:hover { text-decoration: underline; }
 
     .site-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .site-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 3px 9px; border-radius: 999px; color: #1e293b; }
     .site-chip button { background: #ef4444; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 0.7rem; line-height: 1; cursor: pointer; font-weight: 700; }
 
     .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 122px; overflow-y: auto; }
-
     .filter-bar { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .status-pill { background: #f1f5f9; color: #334155; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
 
@@ -1576,15 +1778,20 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .score-big { font-size: 1.15rem; font-weight: 800; color: #15803d; }
     .progress-bar { width: 92px; height: 6px; background: #e2e8f0; border-radius: 999px; margin-top: 6px; overflow: hidden; }
     .progress-fill { height: 100%; background: #16a34a; }
-
-    .pill-stat { display: inline-block; font-size: 0.73rem; font-weight: 600; padding: 3px 7px; border-radius: 5px; margin: 2px; background: #f1f5f9; }
     .skill-chip { display: inline-block; font-size: 0.73rem; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; margin: 2px; }
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
-    .actions-stack { display: flex; flex-direction: column; gap: 7px; min-width: 230px; }
-    .btn-resume { background: var(--teal-resume); color: #fff; text-decoration: none; padding: 7px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; display: block; transition: background 0.15s; }
+    .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 245px; }
+    .btn-resume { background: var(--teal-resume); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; transition: background 0.15s; }
     .btn-resume:hover { background: var(--teal-resume-hover); }
     .btn-resume.missing { background: #64748b; }
+    .prep-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .btn-mini { padding: 5px 8px; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; display: inline-flex; align-items: center; gap: 4px; }
+    .btn-mini:hover { background: #f1f5f9; }
+    .btn-mini.indigo { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+    .btn-mini.indigo:hover { background: #e0e7ff; }
+    .btn-mini.emerald { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+    .btn-mini.emerald:hover { background: #d1fae5; }
     .action-row { display: flex; gap: 6px; }
     .btn-apply { flex: 2; background: var(--primary-blue); color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-size: 0.83rem; font-weight: 700; cursor: pointer; transition: background 0.2s; }
     .btn-apply:hover { background: var(--primary-blue-hover); }
@@ -1592,44 +1799,32 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-apply.applied:hover { background: var(--applied-green-hover); }
     .btn-autofill-prompt { background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; text-align: left; }
 
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.5); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-backdrop.open { display: flex; }
-    .modal-box { background: #fff; border-radius: 10px; max-width: 560px; width: 100%; padding: 18px; }
-    .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 10px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 320px; overflow-y: auto; }
+    .modal-box { background: #fff; border-radius: 10px; max-width: 620px; width: 100%; padding: 18px; }
+    .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
+    .pro-contact-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.83rem; margin: 10px 0 14px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
     .toast.show { opacity: 1; }
   </style>
 </head>
 <body>
-<div class="container" id="workspace-panel">
+<div class="container">
   <header>
     <div class="brand-left">
-      <a href="__LIVE_SITE_URL__" class="site-icon-link" title="Jobs Hunter" aria-label="Jobs Hunter">
-        <span aria-hidden="true">&#9997;&#65039;</span>
-      </a>
+      <div class="logo-frame">
+        <img src="/icon-192.png" alt="JobHunter AI Logo" class="app-logo" width="192" height="192" />
+      </div>
       <div>
-        <h1>Jobs Hunter (PC &amp; Mobile)</h1>
-        <p>AI Custom Site Scraper &bull; Auto-Matched Resumes &bull; Saved Site Auto-Fill &bull; Email Reply Alerts</p>
+        <h1>JobHunter AI App (PC &amp; Mobile)</h1>
+        <p><strong>Stop losing track of opportunities!</strong> Still job hunting the old-fashioned way? Apply smarter, automate the boring stuff, track every opportunity, and stay one step ahead—all with one app!</p>
       </div>
     </div>
-    <a href="__LIVE_SITE_URL__" class="lan-badge">Live URL: __LIVE_SITE_URL__ &bull; LAN: __MOBILE_URL__</a>
+    <div class="header-meta">
+      <div class="lan-badge">Mobile URL: __MOBILE_URL__</div>
+      <a class="privacy-link" href="/privacy">Privacy Policy</a>
+    </div>
   </header>
-
-  <!-- Three Same-Page Cards with Relevant Data to Fill -->
-  <div class="cards-grid">
-    <a href="__LIVE_SITE_URL__#workspace-panel" class="quick-card" data-focus="cfgName">
-      <strong>&#128226; Profile &amp; Resumes Folder</strong>
-      <span>Fill: Name, Email, Phone, LinkedIn, Location &amp; Resumes Folder</span>
-    </a>
-    <a href="__LIVE_SITE_URL__#workspace-panel" class="quick-card" data-focus="customSiteUrl">
-      <strong>&#129504; Career URLs &amp; 14 Live Boards</strong>
-      <span>Fill: Career Page URL, Gmail App Password &amp; Board Filters</span>
-    </a>
-    <a href="__LIVE_SITE_URL__#workspace-panel" class="quick-card" data-focus="searchInput">
-      <strong>&#9997;&#65039; Applications &amp; Excel Tracker</strong>
-      <span>Fill: Role/Skill Search, Region Filter, Min Score &amp; Tracker Sync</span>
-    </a>
-  </div>
 
   <!-- User Profile & Resumes Folder Settings -->
   <section class="card">
@@ -1655,15 +1850,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <label>Location</label>
         <input type="text" id="cfgLocation" placeholder="City, Country" />
       </div>
-      <div class="field-wrap">
-        <label>Gmail App Password (Optional for Inbox Alerts)</label>
-        <input type="password" id="cfgGmailPwd" placeholder="16-char Google App Password" />
-      </div>
     </div>
     <div class="field-wrap">
-      <label>Resumes Folder Path (Place your PDF/DOCX resumes in this folder)</label>
+      <label>Resumes Folder Path (Optional — enables automatic resume filename matching &amp; links)</label>
       <div class="input-group" style="margin-bottom:0;">
-        <input type="text" id="cfgResumesDir" placeholder="C:\Users\YourName\Desktop\resumes" />
+        <input type="text" id="cfgResumesDir" placeholder="Enter custom resumes folder path (optional)" />
         <button class="btn btn-green" id="saveConfigBtn">&#128190; Save Profile &amp; Resumes Folder</button>
       </div>
     </div>
@@ -1679,23 +1870,37 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 
   <div class="grid-panels">
-    <!-- Left Card: Custom Site Scraper + Saved Sites + Excel -->
+    <!-- Left Card: Custom Site Scraper + Curated Portals + Saved Sites + Excel -->
     <section class="card">
-      <h2>&#127760; Custom Site Scraper &amp; Saved Sites</h2>
+      <h2>&#127760; Custom Site Scraper &amp; Job Portals</h2>
       <div class="input-group">
         <input type="url" id="customSiteUrl" placeholder="Paste any career page URL (e.g. https://jobs.ashbyhq.com/zapier)" />
         <button class="btn btn-blue" id="addSiteBtn">Scrape &amp; Score</button>
       </div>
+      <div class="portal-toolbar">
+        <span class="meta-line" style="margin-bottom:0;"><strong>Tick Job Portals to Select:</strong></span>
+        <label class="select-all-lbl">
+          <input type="checkbox" id="selectAllPortals" /> Select All
+        </label>
+      </div>
+      <div class="site-chips" id="portalLinks"></div>
       <div class="site-chips" id="siteChips"></div>
-
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
-      <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (bulleted JD + clickable JD Link &amp; Resume Link)</div>
+      <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (auto-updated on apply, bulleted JD + clickable JD Link &amp; Resume Link)</div>
       <div class="meta-line"><strong>Session Rule:</strong> Applied jobs turn green now and automatically clear when you close/reopen the browser.</div>
-
+      <div class="field-wrap" style="margin-bottom:8px;">
+        <label for="disciplineKeyword">Discipline / Role Keyword (Optional filter for fetched site roles)</label>
+        <input
+          type="text"
+          id="disciplineKeyword"
+          placeholder="e.g. Data Analyst, QA, Audit, Power BI, Operations..."
+        />
+      </div>
       <div class="btn-row">
-        <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 14 Live Boards</button>
+        <button class="btn btn-blue" id="fetchSelectedPortalsBtn">Fetch Selected Sites</button>
+        <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 10 Portals</button>
         <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
-        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker</button>
+        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker <span class="pro-badge">PRO</span></button>
       </div>
     </section>
 
@@ -1703,28 +1908,23 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <section class="card">
       <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
       <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
-        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now</button>
-        <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
+        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span></button>
+      <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
       </div>
       <div class="log-box" id="activityLogs"></div>
-    </section>
-  </div>
-
+    </section></div>
   <!-- Filter Bar -->
   <section class="filter-bar">
     <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
-    <select id="regionFilter" style="max-width:210px;">
-      <option value="all">All High-Opportunity</option>
-      <option value="india">Explicit India / APAC</option>
-      <option value="global">Global Remote</option>
+    <select id="regionFilter" style="max-width:230px;">
+      <option value="all">All Opportunities</option>
+      <option value="india">India / APAC</option>
+      <option value="global">International / Global</option>
     </select>
-    <div style="display:flex;align-items:center;gap:8px;font-size:0.83rem;font-weight:600;">
-      <span>Min Score:</span>
-      <input type="range" id="scoreSlider" min="75" max="100" value="75" />
-      <span id="scoreVal">75</span>
-    </div>
-    <button class="btn btn-outline" id="updateExcelBtn">Update Excel Now</button>
-    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
+    <label class="select-all-lbl" style="white-space:nowrap;">
+      <input type="checkbox" id="unappliedOnlyToggle" checked /> Unapplied Only
+    </label>
+     <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
   </section>
 
   <!-- Jobs Table -->
@@ -1734,7 +1934,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <tr>
           <th>Role &amp; Platform</th>
           <th>Score</th>
-          <th>Breakdown</th>
           <th>Matched Skills</th>
           <th>Resume &amp; Actions</th>
         </tr>
@@ -1744,7 +1943,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 </div>
 
-<!-- Modal -->
+<!-- Info Modal -->
 <div class="modal-backdrop" id="infoModal">
   <div class="modal-box">
     <h3 id="modalTitle">Details</h3>
@@ -1756,403 +1955,526 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<!-- PRO Inquiry Modal -->
+<div class="modal-backdrop" id="upgradeModal">
+  <div class="modal-box">
+    <h3 id="upgradeTitle">&#128640; PRO Feature Access</h3>
+    <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
+    <div class="pro-contact-box">
+      Interested in upgrading? Send an email to <strong id="proEmailDisplay">becalm4now@gmail.com</strong>
+      <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;">Copy Email</button>
+      <p style="margin-top:8px; font-size:0.81rem;">
+        The payment UPI ID will be shared directly with interested parties who write in—once payment confirmation is received, the upgraded version of the app will be sent to you.
+      </p>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+      <button class="btn btn-outline" id="closeUpgradeBtn">Close</button>
+      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20PRO%20Upgrade%20Inquiry">Send Email &#9993;</a>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
-  let state = { user_config: {}, available_resumes: [], jobs: [], custom_sites: [], filed_sites: {}, email_alerts: [], logs: [], fetching_boards: false };
-  let lastAlertCount = 0;
-  let configHydrated = false;
+let state = {
+  user_config: {},
+  available_resumes: [],
+  jobs: [],
+  custom_sites: [],
+  curated_portals: [],
+  pro_contact_email: "becalm4now@gmail.com",
+  filed_sites: {},
+  email_alerts: [],
+  logs: [],
+  fetching_boards: false
+};
+let selectedPortals = new Set();
+let portalsInitialized = false;
+let lastAlertCount = 0;
+let configHydrated = false;
 
-  document.querySelectorAll(".quick-card").forEach(card => {
-    card.addEventListener("click", () => {
-      const focusId = card.getAttribute("data-focus");
-      setTimeout(() => {
-        const el = document.getElementById(focusId);
-        if (el) el.focus({ preventScroll: true });
-      }, 120);
-    });
-  });
+window.addEventListener("pagehide", () => {
+  try {
+    navigator.sendBeacon("/api/browser-closed", new Blob(["{}"], { type: "application/json" }));
+  } catch {}
+});
 
-  window.addEventListener("pagehide", () => {
-    try {
-      navigator.sendBeacon("/api/browser-closed", new Blob(["{}"], { type: "application/json" }));
-    } catch {}
-  });
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 3000);
+}
 
-  function showToast(msg) {
-    const t = document.getElementById("toast");
-    t.textContent = msg;
-    t.classList.add("show");
-    setTimeout(() => t.classList.remove("show"), 3000);
+function esc(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function openUpgradeModal(featureLabel) {
+  const contactEmail = state.pro_contact_email || "becalm4now@gmail.com";
+  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — PRO Access`;
+  document.getElementById("upgradeDesc").textContent =
+    `"${featureLabel}" is a PRO feature in JobHunter AI.`;
+  document.getElementById("proEmailDisplay").textContent = contactEmail;
+  const subj = encodeURIComponent(`JobHunter AI PRO Access — ${featureLabel}`);
+  const body = encodeURIComponent(`Hi,\n\nI am interested in PRO access for ${featureLabel} in JobHunter AI. Please share the payment UPI ID.\n`);
+  document.getElementById("proMailtoLink").href = `mailto:${encodeURIComponent(contactEmail)}?subject=${subj}&body=${body}`;
+  document.getElementById("upgradeModal").classList.add("open");
+}
+
+function buildBookmarkletUri(cfg) {
+  const P = {
+    name: cfg.name || "",
+    first_name: cfg.first_name || "",
+    last_name: cfg.last_name || "",
+    email: cfg.email || "",
+    phone: cfg.phone || "",
+    linkedin: cfg.linkedin || "",
+    full_location: cfg.full_location || ""
+  };
+  const code = `(async function(){const P=${JSON.stringify(P)};let clip="";try{clip=await navigator.clipboard.readText();}catch(e){}const setVal=(el,val)=>{if(!el||!val||el.value)return;const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,val);else el.value=val;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};const inputs=Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea'));let filled=0;for(const el of inputs){const lbl=(el.labels&&el.labels[0]?el.labels[0].innerText:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.placeholder||'')+' '+(el.name||'')+' '+(el.id||'');const k=lbl.toLowerCase();if(k.includes('first')&&k.includes('name')){setVal(el,P.first_name);filled++;}else if(k.includes('last')&&k.includes('name')){setVal(el,P.last_name);filled++;}else if((k.includes('full name')||k==='name'||k.includes('your name'))&&!k.includes('company')){setVal(el,P.name);filled++;}else if(k.includes('email')){setVal(el,P.email);filled++;}else if(k.includes('phone')||k.includes('mobile')){setVal(el,P.phone);filled++;}else if(k.includes('linkedin')){setVal(el,P.linkedin);filled++;}else if(k.includes('location')||k.includes('city')){setVal(el,P.full_location);filled++;}else if((k.includes('cover')||k.includes('additional information')||el.tagName==='TEXTAREA')&&clip.includes('Dear Hiring Team')){setVal(el,clip);filled++;}}alert('Auto-filled '+filled+' field(s). Please attach your resume and review before submitting!');})();`;
+  return "javascript:" + code;
+}
+
+function playAlertTone() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch {}
+}
+
+async function fetchState() {
+  const res = await fetch("/api/state");
+  state = await res.json();
+  renderAll();
+}
+
+function matchesRegionFilter(job, reg) {
+  if (reg === "all") return true;
+  const loc = String(job.location || "").toLowerCase();
+  const label = String(job.regionLabel || "").toLowerCase();
+  const tag = String(job.regionTag || "").toLowerCase();
+  const isIndia =
+    tag === "india" ||
+    label.includes("india") ||
+    /\b(india|hyderabad|bengaluru|bangalore|mumbai|pune|chennai|delhi|ncr|gurgaon|gurugram|noida|kolkata|apac)\b/.test(loc);
+
+  if (reg === "india") return isIndia;
+  if (reg === "global") {
+    return !isIndia || /\b(international|global|worldwide|remote|anywhere)\b/.test(`${loc} ${label}`);
+  }
+  return true;
+}
+
+function renderAll() {
+  const cfg = state.user_config || {};
+  if (!configHydrated) {
+    document.getElementById("cfgName").value = cfg.name || "";
+    document.getElementById("cfgEmail").value = cfg.email || "";
+    document.getElementById("cfgPhone").value = cfg.phone || "";
+    document.getElementById("cfgLinkedin").value = cfg.linkedin || "";
+    document.getElementById("cfgLocation").value = cfg.full_location || "";
+    document.getElementById("cfgResumesDir").value = cfg.resumes_dir || "";
+    configHydrated = true;
   }
 
-  function esc(str) {
-    return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  document.getElementById("bookmarkletLink").href = buildBookmarkletUri(cfg);
+
+  const resList = state.available_resumes || [];
+  document.getElementById("detectedResumesText").textContent = resList.length
+    ? resList.join(", ")
+    : "None set — optional folder for automatic resume matching";
+
+  document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
+
+  const portals = state.curated_portals || [];
+  if (!portalsInitialized && portals.length) {
+    portals.forEach(p => selectedPortals.add(p.url));
+    portalsInitialized = true;
   }
 
-  function buildBookmarkletUri(cfg) {
-    const P = {
-      name: cfg.name || "",
-      first_name: cfg.first_name || "",
-      last_name: cfg.last_name || "",
-      email: cfg.email || "",
-      phone: cfg.phone || "",
-      linkedin: cfg.linkedin || "",
-      full_location: cfg.full_location || ""
-    };
-    const code = `(async function(){const P=${JSON.stringify(P)};let clip="";try{clip=await navigator.clipboard.readText();}catch(e){}const setVal=(el,val)=>{if(!el||!val||el.value)return;const proto=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;if(setter)setter.call(el,val);else el.value=val;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};const inputs=Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea'));let filled=0;for(const el of inputs){const lbl=(el.labels&&el.labels[0]?el.labels[0].innerText:'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.placeholder||'')+' '+(el.name||'')+' '+(el.id||'');const k=lbl.toLowerCase();if(k.includes('first')&&k.includes('name')){setVal(el,P.first_name);filled++;}else if(k.includes('last')&&k.includes('name')){setVal(el,P.last_name);filled++;}else if((k.includes('full name')||k==='name'||k.includes('your name'))&&!k.includes('company')){setVal(el,P.name);filled++;}else if(k.includes('email')){setVal(el,P.email);filled++;}else if(k.includes('phone')||k.includes('mobile')){setVal(el,P.phone);filled++;}else if(k.includes('linkedin')){setVal(el,P.linkedin);filled++;}else if(k.includes('location')||k.includes('city')){setVal(el,P.full_location);filled++;}else if((k.includes('cover')||k.includes('additional information')||el.tagName==='TEXTAREA')&&clip.includes('Dear Hiring Team')){setVal(el,clip);filled++;}}alert('Auto-filled '+filled+' field(s). Please attach your resume and review before submitting!');})();`;
-    return "javascript:" + code;
+  const portalsEl = document.getElementById("portalLinks");
+  portalsEl.innerHTML = portals.map(p => {
+    const checked = selectedPortals.has(p.url) ? "checked" : "";
+    return `
+      <label class="portal-check-chip">
+        <input type="checkbox" class="portal-cb" value="${esc(p.url)}" data-name="${esc(p.name)}" ${checked} />
+        <span>${esc(p.name)}</span>
+        <a class="portal-ext-link" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)}">&#8599;</a>
+      </label>
+    `;
+  }).join("");
+
+  const selectAllEl = document.getElementById("selectAllPortals");
+  if (selectAllEl) {
+    selectAllEl.checked = portals.length > 0 && portals.every(p => selectedPortals.has(p.url));
   }
 
-  function playAlertTone() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.25);
-    } catch {}
-  }
-
-  async function fetchState() {
-    const res = await fetch("/api/state");
-    state = await res.json();
-    renderAll();
-  }
-
-  function renderAll() {
-    const cfg = state.user_config || {};
-    if (!configHydrated) {
-      document.getElementById("cfgName").value = cfg.name || "";
-      document.getElementById("cfgEmail").value = cfg.email || "";
-      document.getElementById("cfgPhone").value = cfg.phone || "";
-      document.getElementById("cfgLinkedin").value = cfg.linkedin || "";
-      document.getElementById("cfgLocation").value = cfg.full_location || "";
-      document.getElementById("cfgResumesDir").value = cfg.resumes_dir || "";
-      if (state.has_gmail_password) {
-        document.getElementById("cfgGmailPwd").placeholder = "Saved (leave blank to keep existing)";
-      }
-      configHydrated = true;
-    }
-
-    document.getElementById("bookmarkletLink").href = buildBookmarkletUri(cfg);
-
-    const resList = state.available_resumes || [];
-    document.getElementById("detectedResumesText").textContent = resList.length
-      ? resList.join(", ")
-      : "No PDF/DOCX files found yet — add resumes to the folder above and click Save.";
-
-    document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
-
-    const alerts = state.email_alerts || [];
-    const alertBanner = document.getElementById("emailAlertBanner");
-    if (alerts.length > 0) {
-      alertBanner.classList.add("visible");
-      document.getElementById("emailAlertList").innerHTML = alerts.map(a => {
-        const rolePart = a.role_title ? ` &mdash; <strong>Role:</strong> ${esc(a.role_title)}` : "";
-        const jdLinkHtml = a.jd_url
-          ? `<a href="${esc(a.jd_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-jd-btn">&#128279; Open Specific JD</a>`
-          : "";
-        const resLinkHtml = a.resume_url
-          ? `<a href="${esc(a.resume_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-res-btn">&#128196; Resume: ${esc(a.resume_file)}</a>`
-          : "";
-        return `
-          <div class="alert-item">
-            <div>
-              <strong>${esc(a.company)}</strong>${rolePart}<br/>
-              <em>${esc(a.subject)}</em> (${esc(a.from)} &bull; ${esc(a.date)})
-            </div>
-            <div class="alert-links">
-              ${jdLinkHtml}
-              ${resLinkHtml}
-            </div>
-          </div>
-        `;
-      }).join("");
-      if (alerts.length > lastAlertCount) playAlertTone();
-    } else {
-      alertBanner.classList.remove("visible");
-    }
-    lastAlertCount = alerts.length;
-
-    const chipsEl = document.getElementById("siteChips");
-    chipsEl.innerHTML = (state.custom_sites || []).map(s => `
-      <span class="site-chip">
-        <span>${esc(s.url.replace(/^https?:\/\//, ""))} (${s.jobs_found})</span>
-        <button type="button" data-remove-site="${esc(s.url)}" title="Remove site and its scraped jobs">&times;</button>
-      </span>
-    `).join("");
-
-    const logBox = document.getElementById("activityLogs");
-    logBox.innerHTML = (state.logs || []).map(l => `<div>${esc(l)}</div>`).join("");
-    logBox.scrollTop = logBox.scrollHeight;
-
-    const fetchBtn = document.getElementById("fetchBoardsBtn");
-    fetchBtn.disabled = state.fetching_boards;
-    fetchBtn.textContent = state.fetching_boards ? "Fetching 14 Boards..." : "Fetch All 14 Live Boards";
-
-    const q = document.getElementById("searchInput").value.trim().toLowerCase();
-    const reg = document.getElementById("regionFilter").value;
-    const minScore = Number(document.getElementById("scoreSlider").value);
-
-    const filtered = (state.jobs || []).filter(j => {
-      const okScore = j.score >= minScore;
-      const okReg = reg === "all" || j.regionTag === reg;
-      const skillsStr = (j.matchedSkills || []).map(s => s.name.toLowerCase()).join(" ");
-      const okQ = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || skillsStr.includes(q);
-      return okScore && okReg && okQ;
-    });
-
-    const unapplied = filtered.filter(j => !j.applied).length;
-    document.getElementById("countPill").textContent = `${unapplied} unapplied (${filtered.length} total)`;
-
-    const tbody = document.getElementById("jobsBody");
-    tbody.innerHTML = filtered.map(j => {
-      const skillsHtml = (j.matchedSkills || []).map(s =>
-        `<span class="skill-chip ${s.starred ? "star" : ""}">${s.starred ? "&#9733; " : ""}${esc(s.name)}</span>`
-      ).join("");
-
-      const filedBadge = j.previouslyFiledSite
-        ? `<div><span class="badge-filed">&#9889; Site Filed Before (${esc(j.siteDomain)}) &mdash; Auto-Fill Ready</span></div>`
+  const alerts = state.email_alerts || [];
+  const alertBanner = document.getElementById("emailAlertBanner");
+  if (alerts.length > 0) {
+    alertBanner.classList.add("visible");
+    document.getElementById("emailAlertList").innerHTML = alerts.map(a => {
+      const rolePart = a.role_title ? ` &mdash; <strong>Role:</strong> ${esc(a.role_title)}` : "";
+      const jdLinkHtml = a.jd_url
+        ? `<a href="${esc(a.jd_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-jd-btn">&#128279; Open Specific JD</a>`
         : "";
-
-      const autoFillPromptBtn = j.previouslyFiledSite
-        ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
+      const resLinkHtml = a.resume_url
+        ? `<a href="${esc(a.resume_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-res-btn">&#128196; Resume: ${esc(a.resume_file)}</a>`
         : "";
-
-      const resumeBtnHtml = j.resumeFile
-        ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume">&#128196; Open Resume:<br>${esc(j.resumeFile)}</a>`
-        : `<span class="btn-resume missing">&#9888;&#65039; Add PDF to Resumes Folder</span>`;
-
       return `
-        <tr class="${j.applied ? "row-applied" : ""}">
-          <td>
-            <a href="${esc(j.applyUrl)}" target="_blank" rel="noopener" class="role-title">${esc(j.title)}</a>
-            <div class="meta">${esc(j.company)} &bull; ${esc(j.platform)}</div>
-            <div>
-              <span class="badge-loc">${esc(j.location)}</span>
-              <span class="badge-tag">${esc(j.regionLabel)}</span>
-            </div>
-            ${filedBadge}
-          </td>
-          <td>
-            <div class="score-big">${Number(j.score).toFixed(1)}</div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.score)}%"></div></div>
-          </td>
-          <td>
-            <span class="pill-stat">Skills: ${esc(j.skillsScore)}</span>
-            <span class="pill-stat">Title: ${esc(j.titleScore)}</span>
-            <span class="pill-stat">Seniority: ${esc(j.seniorityScore)}</span>
-          </td>
-          <td>${skillsHtml}</td>
-          <td>
-            <div class="actions-stack">
-              ${resumeBtnHtml}
-              ${autoFillPromptBtn}
-              <div class="action-row">
-                <button class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
-                <button class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}">
-                  ${j.applied ? "Applied ✓" : "Apply"}
-                </button>
-              </div>
-            </div>
-          </td>
-        </tr>
+        <div class="alert-item">
+          <div>
+            <strong>${esc(a.company)}</strong>${rolePart}<br/>
+            <em>${esc(a.subject)}</em> (${esc(a.from)} &bull; ${esc(a.date)})
+          </div>
+          <div class="alert-links">
+            ${jdLinkHtml}
+            ${resLinkHtml}
+          </div>
+        </div>
       `;
     }).join("");
+    if (alerts.length > lastAlertCount) playAlertTone();
+  } else {
+    alertBanner.classList.remove("visible");
   }
+  lastAlertCount = alerts.length;
 
-  document.getElementById("saveConfigBtn").addEventListener("click", async () => {
-    const payload = {
-      name: document.getElementById("cfgName").value.trim(),
-      email: document.getElementById("cfgEmail").value.trim(),
-      phone: document.getElementById("cfgPhone").value.trim(),
-      linkedin: document.getElementById("cfgLinkedin").value.trim(),
-      full_location: document.getElementById("cfgLocation").value.trim(),
-      resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
-      gmail_app_password: document.getElementById("cfgGmailPwd").value.trim(),
-    };
-    const res = await fetch("/api/save-config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (data.ok) {
-      document.getElementById("cfgGmailPwd").value = "";
-      configHydrated = false;
-      await fetchState();
-      showToast(`Saved! Found ${data.resume_count} resume(s) in folder.`);
-    }
+  const chipsEl = document.getElementById("siteChips");
+  chipsEl.innerHTML = (state.custom_sites || []).map(s => `
+    <span class="site-chip">
+      <span>${esc(s.url.replace(/^https?:\/\//, ""))} (${s.jobs_found})</span>
+      <button type="button" data-remove-site="${esc(s.url)}" title="Remove site and its scraped jobs">&times;</button>
+    </span>
+  `).join("");
+
+  const logBox = document.getElementById("activityLogs");
+  logBox.innerHTML = (state.logs || []).map(l => `<div>${esc(l)}</div>`).join("");
+  logBox.scrollTop = logBox.scrollHeight;
+
+  const fetchBtn = document.getElementById("fetchBoardsBtn");
+  fetchBtn.disabled = state.fetching_boards;
+  fetchBtn.textContent = state.fetching_boards ? "Fetching Portals..." : "Fetch All 10 Portals";
+
+  const q = document.getElementById("searchInput").value.trim().toLowerCase();
+  const reg = document.getElementById("regionFilter").value;
+
+  const filtered = (state.jobs || []).filter(j => {
+    const okReg = matchesRegionFilter(j, reg);
+    const skillsStr = (j.matchedSkills || []).map(s => s.name.toLowerCase()).join(" ");
+    const okQ = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || skillsStr.includes(q);
+    return okReg && okQ;
   });
 
-  document.getElementById("addSiteBtn").addEventListener("click", async () => {
-    const input = document.getElementById("customSiteUrl");
-    const url = input.value.trim();
-    if (!url) return showToast("Paste a career page URL first.");
-    const btn = document.getElementById("addSiteBtn");
-    btn.disabled = true;
-    btn.textContent = "Scraping...";
-    try {
-      const res = await fetch("/api/add-site", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
-      });
-      const data = await res.json();
-      if (data.error) showToast("Error: " + data.error);
-      else {
-        showToast(`Added ${data.added} matching job(s)!`);
-        input.value = "";
-        await fetchState();
-      }
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Scrape & Score";
-    }
-  });
-
-  document.getElementById("siteChips").addEventListener("click", async (e) => {
-    const removeBtn = e.target.closest("button[data-remove-site]");
-    if (!removeBtn) return;
-    await fetch("/api/remove-site", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: removeBtn.dataset.removeSite })
-    });
-    showToast("Removed site and its scraped listings.");
-    await fetchState();
-  });
-
-  document.getElementById("fetchBoardsBtn").addEventListener("click", async () => {
-    await fetch("/api/fetch-boards", { method: "POST" });
-    showToast("Fetching all 14 live job boards...");
-    fetchState();
-  });
-
-  document.getElementById("checkRepliesBtn").addEventListener("click", async () => {
-    const btn = document.getElementById("checkRepliesBtn");
-    btn.disabled = true;
-    btn.textContent = "Checking Inbox...";
-    try {
-      const res = await fetch("/api/check-replies", { method: "POST" });
-      const data = await res.json();
-      if (data.error) showToast(data.error);
-      else {
-        showToast(`Checked inbox: ${data.count} company reply alert(s).`);
-        await fetchState();
-      }
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = "&#128269; Check Company Email Replies Now";
-    }
-  });
+  const unapplied = filtered.filter(j => !j.applied).length;
+  document.getElementById("countPill").textContent = `${unapplied} unapplied (${filtered.length} total)`;
 
   const tbody = document.getElementById("jobsBody");
+  tbody.innerHTML = filtered.map(j => {
+    const skillsHtml = (j.matchedSkills || []).map(s =>
+      `<span class="skill-chip ${s.starred ? "star" : ""}">${s.starred ? "&#9733; " : ""}${esc(s.name)}</span>`
+    ).join("");
+    const filedBadge = j.previouslyFiledSite
+      ? `<div><span class="badge-filed">&#9889; Site Filed Before (${esc(j.siteDomain)}) &mdash; Auto-Fill Ready</span></div>`
+      : "";
+    const autoFillPromptBtn = j.previouslyFiledSite
+      ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
+      : "";
+    const resumeLabel = j.resumeFile ? `Resume Uploaded: ${esc(j.resumeFile)}` : "Resume Uploaded: None in Folder";
+    const resumeBtnHtml = `
+      <button type="button" data-action="pro-resume" data-id="${esc(j.id)}" class="btn-resume ${j.resumeFile ? "" : "missing"}">
+        <span>&#128196; ${resumeLabel}</span>
+        <span class="pro-badge">PRO</span>
+      </button>
+    `;
 
-  tbody.addEventListener("click", async (e) => {
-    const btn = e.target.closest("button");
-    if (!btn) return;
-    const job = state.jobs.find(j => j.id === btn.dataset.id);
-    if (!job) return;
-    const cfg = state.user_config || {};
+    return `
+      <tr class="${j.applied ? "row-applied" : ""}">
+        <td>
+          <a href="${esc(j.applyUrl)}" target="_blank" rel="noopener" class="role-title">${esc(j.title)}</a>
+          <div class="meta">${esc(j.company)} &bull; ${esc(j.platform)}</div>
+          <div>
+            <span class="badge-loc">${esc(j.location)}</span>
+            <span class="badge-tag">${esc(j.regionLabel)}</span>
+          </div>
+          ${filedBadge}
+        </td>
+        <td>
+          <div class="score-big">${Number(j.score).toFixed(1)}%</div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.score)}%"></div></div>
+        </td>
+        <td>${skillsHtml}</td>
+        <td>
+          <div class="actions-stack">
+            ${resumeBtnHtml}
+            <div class="prep-row">
+              <button type="button" class="btn-mini" data-action="jd" data-id="${esc(j.id)}">&#128196; JD <span class="pro-badge">PRO</span></button>
+              <button type="button" class="btn-mini indigo" data-action="interview-prep" data-id="${esc(j.id)}">&#127919; Interview Prep <span class="pro-badge">PRO</span></button>
+              <button type="button" class="btn-mini emerald" data-action="mock-test" data-id="${esc(j.id)}">&#128221; Mock Test to Crack <span class="pro-badge">PRO</span></button>
+            </div>
+            ${autoFillPromptBtn}
+            <div class="action-row">
+              <button type="button" class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
+              <button type="button" class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}">
+                ${j.applied ? "Applied ✓" : "Apply"}
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
 
-    if (btn.dataset.action === "note") {
-      document.getElementById("modalTitle").textContent = `Cover Note — ${job.title}`;
-      document.getElementById("modalBody").textContent = job.coverNote;
-      document.getElementById("infoModal").classList.add("open");
-    }
+document.getElementById("selectAllPortals").addEventListener("change", (e) => {
+  const checked = e.target.checked;
+  selectedPortals.clear();
+  if (checked) {
+    (state.curated_portals || []).forEach(p => selectedPortals.add(p.url));
+  }
+  renderAll();
+});
 
-    if (btn.dataset.action === "autofill-prompt") {
-      const autoFillBundle = [
-        `Name: ${cfg.name || ""}`,
-        `Email: ${cfg.email || ""}`,
-        `Phone: ${cfg.phone || ""}`,
-        `LinkedIn: ${cfg.linkedin || ""}`,
-        `Location: ${cfg.full_location || ""}`,
-        `Resume to Attach: ${job.resumeFile || "Select from resumes folder"}`,
-        `\nCover Note:\n${job.coverNote}`
-      ].join("\n");
-      try { await navigator.clipboard.writeText(autoFillBundle); } catch {}
-      document.getElementById("modalTitle").textContent = `Previously Filed Site (${job.siteDomain}) — Auto-Fill Ready`;
-      document.getElementById("modalBody").textContent = "Copied to clipboard! Paste into the portal or click the Form Auto-Fill Bookmarklet:\n\n" + autoFillBundle;
-      document.getElementById("infoModal").classList.add("open");
-    }
+document.getElementById("portalLinks").addEventListener("change", (e) => {
+  const cb = e.target.closest("input.portal-cb");
+  if (!cb) return;
+  if (cb.checked) selectedPortals.add(cb.value);
+  else selectedPortals.delete(cb.value);
+  const portals = state.curated_portals || [];
+  document.getElementById("selectAllPortals").checked = portals.length > 0 && portals.every(p => selectedPortals.has(p.url));
+});
 
-    if (btn.dataset.action === "apply") {
-      const wasApplied = job.applied;
-      if (!wasApplied && job.previouslyFiledSite) {
-        showToast(`Prompt: You filed on ${job.siteDomain} before! Saved profile & note copied.`);
-      }
-      await fetch("/api/toggle-apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: job.id })
-      });
+document.getElementById("portalLinks").addEventListener("click", (e) => {
+  const link = e.target.closest("a[data-portal-url]");
+  if (!link) return;
+  document.getElementById("customSiteUrl").value = link.dataset.portalUrl;
+});
+
+document.getElementById("fetchSelectedPortalsBtn").addEventListener("click", async () => {
+  const urls = Array.from(selectedPortals);
+  if (!urls.length) return showToast("Tick at least one job portal first.");
+  const btn = document.getElementById("fetchSelectedPortalsBtn");
+  btn.disabled = true;
+  btn.textContent = `Fetching ${urls.length} Site(s)...`;
+  try {
+    const res = await fetch("/api/fetch-selected-sites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls })
+    });
+    const data = await res.json();
+    if (data.error) showToast("Error: " + data.error);
+    else {
+      showToast(`Processed ${data.processed} ticked site(s), added ${data.added} job(s) & synced Excel.`);
       await fetchState();
-      if (!wasApplied) {
-        try { await navigator.clipboard.writeText(job.coverNote); } catch {}
-        if (job.applyUrl && job.applyUrl !== "#") window.open(job.applyUrl, "_blank", "noopener");
-        if (!job.previouslyFiledSite) {
-          showToast("Marked Applied (Green) & Excel updated! Will auto-remove once browser closes.");
-        }
-      } else {
-        showToast("Reverted to unapplied.");
-      }
     }
-  });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Fetch Selected Sites";
+  }
+});
 
-  document.getElementById("searchInput").addEventListener("input", renderAll);
-  document.getElementById("regionFilter").addEventListener("change", renderAll);
-  document.getElementById("scoreSlider").addEventListener("input", (e) => {
-    document.getElementById("scoreVal").textContent = e.target.value;
-    renderAll();
+document.getElementById("saveConfigBtn").addEventListener("click", async () => {
+  const payload = {
+    name: document.getElementById("cfgName").value.trim(),
+    email: document.getElementById("cfgEmail").value.trim(),
+    phone: document.getElementById("cfgPhone").value.trim(),
+    linkedin: document.getElementById("cfgLinkedin").value.trim(),
+    full_location: document.getElementById("cfgLocation").value.trim(),
+    resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
+  };
+  const res = await fetch("/api/save-config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
   });
-
-  document.getElementById("updateExcelBtn").addEventListener("click", async () => {
-    await fetch("/api/sync-excel", { method: "POST" });
+  const data = await res.json();
+  if (data.ok) {
+    configHydrated = false;
     await fetchState();
-    showToast("applied_jobs_tracker.xlsx updated with bulleted JD, JD Links & Resume Links!");
-  });
+    showToast(`Saved! Found ${data.resume_count} resume(s) in folder.`);
+  }
+});
 
-  document.getElementById("openExcelBtn").addEventListener("click", async () => {
-    await fetch("/api/open-excel", { method: "POST" });
-    showToast("Opening applied_jobs_tracker.xlsx...");
-  });
+document.getElementById("addSiteBtn").addEventListener("click", async () => {
+  const input = document.getElementById("customSiteUrl");
+  const url = input.value.trim();
+  if (!url) return showToast("Paste a career page URL first.");
+  const btn = document.getElementById("addSiteBtn");
+  btn.disabled = true;
+  btn.textContent = "Scraping...";
+  try {
+    const res = await fetch("/api/add-site", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url })
+    });
+    const data = await res.json();
+    if (data.error) showToast("Error: " + data.error);
+    else {
+      showToast(`Added ${data.added} matching job(s) & updated Excel!`);
+      input.value = "";
+      await fetchState();
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Scrape & Score";
+  }
+});
 
-  document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
-    document.getElementById("modalTitle").textContent = "Previously Filed Sites Saved for Auto-Fill (autofill_sites.json)";
-    document.getElementById("modalBody").textContent = JSON.stringify(state.filed_sites || {}, null, 2);
+document.getElementById("siteChips").addEventListener("click", async (e) => {
+  const removeBtn = e.target.closest("button[data-remove-site]");
+  if (!removeBtn) return;
+  await fetch("/api/remove-site", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: removeBtn.dataset.removeSite })
+  });
+  showToast("Removed site and its scraped listings.");
+  await fetchState();
+});
+
+document.getElementById("fetchBoardsBtn").addEventListener("click", async () => {
+  await fetch("/api/fetch-boards", { method: "POST" });
+  showToast("Fetching live job boards...");
+  fetchState();
+});
+
+document.getElementById("checkRepliesBtn").addEventListener("click", () => {
+  openUpgradeModal("Check Company Email Replies");
+});
+
+const tbody = document.getElementById("jobsBody");
+tbody.addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  const job = state.jobs.find(j => j.id === btn.dataset.id);
+  if (!job) return;
+  const cfg = state.user_config || {};
+
+  if (btn.dataset.action === "pro-resume") {
+    openUpgradeModal("Resume Uploaded");
+    return;
+  }
+
+  if (btn.dataset.action === "jd") {
+    openUpgradeModal("JD");
+    return;
+  }
+
+  if (btn.dataset.action === "interview-prep") {
+    openUpgradeModal("Interview Prep");
+    return;
+  }
+
+  if (btn.dataset.action === "mock-test") {
+    openUpgradeModal("Mock Test to Crack");
+    return;
+  }
+
+  if (btn.dataset.action === "note") {
+    document.getElementById("modalTitle").textContent = `Cover Note — ${job.title}`;
+    document.getElementById("modalBody").textContent = job.coverNote;
     document.getElementById("infoModal").classList.add("open");
-  });
+  }
 
-  document.getElementById("closeModalBtn").addEventListener("click", () => document.getElementById("infoModal").classList.remove("open"));
-  document.getElementById("copyModalBtn").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(document.getElementById("modalBody").textContent);
-    showToast("Copied to clipboard!");
-  });
+  if (btn.dataset.action === "autofill-prompt") {
+    const autoFillBundle = [
+      `Name: ${cfg.name || ""}`,
+      `Email: ${cfg.email || ""}`,
+      `Phone: ${cfg.phone || ""}`,
+      `LinkedIn: ${cfg.linkedin || ""}`,
+      `Location: ${cfg.full_location || ""}`,
+      `Resume to Attach: ${job.resumeFile || "Select from resumes folder"}`,
+      `\nCover Note:\n${job.coverNote}`
+    ].join("\n");
+    try { await navigator.clipboard.writeText(autoFillBundle); } catch {}
+    document.getElementById("modalTitle").textContent = `Previously Filed Site (${job.siteDomain}) — Auto-Fill Ready`;
+    document.getElementById("modalBody").textContent = "Copied to clipboard! Paste into the portal or click the Form Auto-Fill Bookmarklet:\n\n" + autoFillBundle;
+    document.getElementById("infoModal").classList.add("open");
+  }
 
-  setInterval(() => {
-    if (state.fetching_boards) fetchState();
-  }, 2000);
-
-  setInterval(fetchState, 60000);
-
-  (async function init() {
-    await fetch("/api/purge-applied-on-open", { method: "POST" });
+  if (btn.dataset.action === "apply") {
+    const wasApplied = job.applied;
+    if (!wasApplied && job.previouslyFiledSite) {
+      showToast(`Prompt: You filed on ${job.siteDomain} before! Saved profile & note copied.`);
+    }
+    await fetch("/api/toggle-apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: job.id })
+    });
     await fetchState();
-  })();
+    if (!wasApplied) {
+      try { await navigator.clipboard.writeText(job.coverNote); } catch {}
+      if (job.applyUrl && job.applyUrl !== "#") window.open(job.applyUrl, "_blank", "noopener");
+      if (!job.previouslyFiledSite) {
+        showToast("Marked Applied (Green) & Excel auto-updated! Will auto-remove once browser closes.");
+      }
+    } else {
+      showToast("Reverted to unapplied & Excel auto-updated.");
+    }
+  }
+});
+
+document.getElementById("searchInput").addEventListener("input", renderAll);
+document.getElementById("regionFilter").addEventListener("change", renderAll);
+
+document.getElementById("openExcelBtn").addEventListener("click", () => {
+  openUpgradeModal("Open Excel Tracker");
+});
+
+document.getElementById("closeUpgradeBtn").addEventListener("click", () => {
+  document.getElementById("upgradeModal").classList.remove("open");
+});
+
+document.getElementById("copyProEmailBtn").addEventListener("click", async () => {
+  const emailAddr = document.getElementById("proEmailDisplay").textContent || "becalm4now@gmail.com";
+  try { await navigator.clipboard.writeText(emailAddr); } catch {}
+  showToast("Email copied!");
+});
+
+document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
+  document.getElementById("modalTitle").textContent = "Previously Filed Sites Saved for Auto-Fill (autofill_sites.json)";
+  document.getElementById("modalBody").textContent = JSON.stringify(state.filed_sites || {}, null, 2);
+  document.getElementById("infoModal").classList.add("open");
+});
+
+document.getElementById("closeModalBtn").addEventListener("click", () => {
+  document.getElementById("infoModal").classList.remove("open");
+});
+
+document.getElementById("copyModalBtn").addEventListener("click", async () => {
+  await navigator.clipboard.writeText(document.getElementById("modalBody").textContent);
+  showToast("Copied to clipboard!");
+});
+
+setInterval(() => { if (state.fetching_boards) fetchState(); }, 2000);
+setInterval(fetchState, 60000);
+
+(async function init() {
+  await fetch("/api/purge-applied-on-open", { method: "POST" });
+  await fetchState();
+})();
 </script>
 </body>
 </html>"""
 
 
 # ==========================================
-# 9. HTTP SERVER & LAN MOBILE ACCESS
+# 10. HTTP SERVER & LAN / CLOUD ACCESS
 # ==========================================
-
 def get_lan_ip() -> str:
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2169,39 +2491,58 @@ def purge_applied_jobs_from_active_list() -> int:
         before = len(APP_STATE["jobs"])
         APP_STATE["jobs"] = [j for j in APP_STATE["jobs"] if not j.get("applied")]
         removed = before - len(APP_STATE["jobs"])
-    return removed
+        return removed
 
 
 class JobHunterAppHandler(BaseHTTPRequestHandler):
-    def _send_json(self, payload: dict, status: int = 200):
-        body = json.dumps(payload).encode("utf-8")
+    protocol_version = "HTTP/1.1"
+
+    def _send_bytes(self, body: bytes, content_type: str, status: int = 200):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json") else "public, max-age=300")
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_json(self, payload: dict, status: int = 200):
+        self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8", status)
+
     def do_GET(self):
-        if self.path == "/" or self.path.startswith("/?"):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path in ("/", "/index.html"):
             mobile_url = f"http://{get_lan_ip()}:{self.server.server_port}"
-            page = (
-                DASHBOARD_HTML
-                .replace("__LIVE_SITE_URL__", LIVE_SITE_URL)
-                .replace("__MOBILE_URL__", mobile_url)
-                .encode("utf-8")
-            )
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
-            self.end_headers()
-            self.wfile.write(page)
-
-        elif self.path == "/api/state":
+            page = DASHBOARD_HTML.replace("__MOBILE_URL__", mobile_url).encode("utf-8")
+            self._send_bytes(page, "text/html; charset=utf-8", 200)
+            return
+        if path == "/privacy":
+            self._send_bytes(PRIVACY_HTML.encode("utf-8"), "text/html; charset=utf-8", 200)
+            return
+        if path == "/offline.html":
+            self._send_bytes(load_offline_bytes(), "text/html; charset=utf-8", 200)
+            return
+        if path == "/manifest.json":
+            self._send_bytes(load_manifest_bytes(), "application/manifest+json; charset=utf-8", 200)
+            return
+        if path == "/.well-known/assetlinks.json":
+            self._send_bytes(resolve_assetlinks_bytes(), "application/json; charset=utf-8", 200)
+            return
+        if path == "/api/state":
             with STATE_LOCK:
-                self._send_json(APP_STATE)
-
-        elif self.path.startswith("/resume/"):
-            raw_name = urllib.parse.unquote(self.path[len("/resume/"):])
+                self._send_json(APP_STATE, 200)
+            return
+        if path in ("/icon-192.png", "/icon-512.png"):
+            icon_file = os.path.join(APP_DIR, path.lstrip("/"))
+            if os.path.isfile(icon_file):
+                with open(icon_file, "rb") as f:
+                    self._send_bytes(f.read(), "image/png", 200)
+                return
+            self._send_bytes(b"Icon not found", "text/plain; charset=utf-8", 404)
+            return
+        if path.startswith("/resume/"):
+            raw_name = urllib.parse.unquote(path[len("/resume/"):])
             safe_name = os.path.basename(raw_name)
             with STATE_LOCK:
                 rdir = USER_CONFIG_INTERNAL["resumes_dir"]
@@ -2210,59 +2551,97 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 with open(resume_path, "rb") as f:
                     file_bytes = f.read()
                 ctype = "application/pdf" if safe_name.lower().endswith(".pdf") else "application/octet-stream"
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
-                self.send_header("Content-Length", str(len(file_bytes)))
-                self.end_headers()
-                self.wfile.write(file_bytes)
+                self._send_bytes(file_bytes, ctype, 200)
             else:
                 msg = (
                     f"Resume file '{safe_name}' was not found.\n"
                     f"Please place your resume files inside:\n{rdir}"
                 ).encode("utf-8")
-                self.send_response(404)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(msg)))
-                self.end_headers()
-                self.wfile.write(msg)
-        else:
-            self.send_error(404)
+                self._send_bytes(msg, "text/plain; charset=utf-8", 404)
+            return
+
+        safe_rel = os.path.normpath(path.lstrip("/"))
+        if safe_rel and not safe_rel.startswith(".."):
+            static_candidate = os.path.join(APP_DIR, safe_rel)
+            if os.path.isfile(static_candidate):
+                ctype, _ = mimetypes.guess_type(static_candidate)
+                with open(static_candidate, "rb") as f:
+                    self._send_bytes(f.read(), ctype or "application/octet-stream", 200)
+                return
+
+        self._send_bytes(load_offline_bytes(), "text/html; charset=utf-8", 404)
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
-        raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        path = urlparse(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        raw_body = self.rfile.read(max(0, min(length, 2_000_000))).decode("utf-8") if length > 0 else "{}"
         try:
             data = json.loads(raw_body or "{}")
         except Exception:
             data = {}
 
-        if self.path == "/api/save-config":
+        if path == "/api/save-config":
             with STATE_LOCK:
                 updated = dict(USER_CONFIG_INTERNAL)
                 for k in ("name", "email", "phone", "linkedin", "full_location", "resumes_dir"):
                     if k in data:
                         updated[k] = data[k]
-                if data.get("gmail_app_password"):
-                    updated["gmail_app_password"] = data["gmail_app_password"]
                 saved = save_user_config(updated)
                 USER_CONFIG_INTERNAL.clear()
                 USER_CONFIG_INTERNAL.update(saved)
-                APP_STATE["user_config"] = {k: v for k, v in saved.items() if k != "gmail_app_password"}
-                APP_STATE["has_gmail_password"] = bool(saved.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD"))
+                APP_STATE["user_config"] = dict(saved)
                 refresh_job_resumes_and_notes_locked()
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
                 res_count = len(APP_STATE["available_resumes"])
-            add_log(f"Updated profile & resumes folder ({USER_CONFIG_INTERNAL['resumes_dir']}) — {res_count} resume(s) found.")
-            self._send_json({"ok": True, "resume_count": res_count})
+            add_log(f"Updated profile & resumes folder ({USER_CONFIG_INTERNAL['resumes_dir'] or 'Not set'}) — {res_count} resume(s) found.")
+            self._send_json({"ok": True, "resume_count": res_count}, 200)
 
-        elif self.path in ("/api/browser-closed", "/api/purge-applied-on-open"):
+        elif path in ("/api/browser-closed", "/api/purge-applied-on-open"):
             removed = purge_applied_jobs_from_active_list()
             if removed > 0:
                 add_log(f"Browser session reset: removed {removed} previously applied job(s) from active view.")
-            self._send_json({"ok": True, "removed": removed})
+            self._send_json({"ok": True, "removed": removed}, 200)
 
-        elif self.path == "/api/add-site":
+        elif path == "/api/fetch-selected-sites":
+            urls = data.get("urls") if isinstance(data.get("urls"), list) else []
+            clean_urls = []
+            for u in urls:
+                s = str(u or "").strip()
+                if not s:
+                    continue
+                if not s.startswith("http"):
+                    s = "https://" + s
+                if s not in clean_urls:
+                    clean_urls.append(s)
+            if not clean_urls:
+                self._send_json({"error": "No valid portal URLs selected."}, 400)
+                return
+            with STATE_LOCK:
+                cfg_snap = dict(USER_CONFIG_INTERNAL)
+            added_total = 0
+            for target_url in clean_urls[:10]:
+                try:
+                    scraped = ai_scrape_custom_url(target_url, cfg_snap)
+                    with STATE_LOCK:
+                        existing_ids = {j.get("id") for j in APP_STATE["jobs"]}
+                        fresh = [j for j in scraped if j.get("id") not in existing_ids]
+                        APP_STATE["jobs"] = fresh + APP_STATE["jobs"]
+                        APP_STATE["custom_sites"] = [s for s in APP_STATE["custom_sites"] if s["url"] != target_url]
+                        APP_STATE["custom_sites"].append({"url": target_url, "jobs_found": len(scraped)})
+                        save_custom_sites(APP_STATE["custom_sites"])
+                        sync_filed_flags_locked()
+                    added_total += len(fresh)
+                    add_log(f"Ticked site fetched: {target_url} ({len(scraped)} job(s))")
+                except Exception as e:
+                    add_log(f"  [!] Ticked site error ({target_url}): {e}")
+            with STATE_LOCK:
+                update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+            self._send_json({"ok": True, "processed": len(clean_urls), "added": added_total}, 200)
+
+        elif path == "/api/add-site":
             url = (data.get("url") or "").strip()
             if not url.startswith("http"):
                 url = "https://" + url
@@ -2278,11 +2657,11 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     sync_filed_flags_locked()
                     update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
                 add_log(f"Scraped {len(new_jobs)} matching job(s) from {url}")
-                self._send_json({"ok": True, "added": len(new_jobs)})
+                self._send_json({"ok": True, "added": len(new_jobs)}, 200)
             except Exception as e:
-                self._send_json({"error": str(e)}, status=400)
+                self._send_json({"error": str(e)}, 400)
 
-        elif self.path == "/api/remove-site":
+        elif path == "/api/remove-site":
             url = (data.get("url") or "").strip()
             with STATE_LOCK:
                 APP_STATE["custom_sites"] = [s for s in APP_STATE["custom_sites"] if s["url"] != url]
@@ -2290,13 +2669,25 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 save_custom_sites(APP_STATE["custom_sites"])
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             add_log(f"Removed custom scraped site: {url}")
-            self._send_json({"ok": True})
+            self._send_json({"ok": True}, 200)
 
-        elif self.path == "/api/fetch-boards":
+        elif path == "/api/fetch-boards":
             threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
-            self._send_json({"ok": True})
+            self._send_json({"ok": True}, 200)
 
-        elif self.path == "/api/toggle-apply":
+        elif path == "/api/job-prep":
+            jid = data.get("id")
+            mode = data.get("mode") or "interview"
+            with STATE_LOCK:
+                job = next((j for j in APP_STATE["jobs"] if j["id"] == jid), None)
+                cfg_now = dict(USER_CONFIG_INTERNAL)
+            if not job:
+                self._send_json({"ok": False, "error": "Job not found."}, 404)
+                return
+            content = build_job_prep_content(job, mode, cfg_now)
+            self._send_json({"ok": True, "content": content}, 200)
+
+        elif path == "/api/toggle-apply":
             jid = data.get("id")
             with STATE_LOCK:
                 job = next((j for j in APP_STATE["jobs"] if j["id"] == jid), None)
@@ -2306,18 +2697,22 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     if job["applied"]:
                         APP_STATE["filed_sites"] = record_filed_site(job, USER_CONFIG_INTERNAL)
                     sync_filed_flags_locked()
-                save_applied_history_from_jobs(APP_STATE["jobs"])
-                update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-            self._send_json({"ok": True})
+                    save_applied_history_from_jobs(APP_STATE["jobs"])
+                    path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+                else:
+                    path_out = ""
+            if path_out:
+                add_log(f"Auto-synced Excel tracker: {os.path.basename(path_out)}")
+            self._send_json({"ok": True}, 200)
 
-        elif self.path == "/api/check-replies":
+        elif path == "/api/check-replies":
             with STATE_LOCK:
                 cfg_now = dict(USER_CONFIG_INTERNAL)
                 jobs_snapshot = list(APP_STATE["jobs"])
-            if not (cfg_now.get("gmail_app_password") or os.getenv("GMAIL_APP_PASSWORD", "").strip()):
+            if not os.getenv("GMAIL_APP_PASSWORD", "").strip():
                 self._send_json({
-                    "error": "Enter your Email Address and 16-char Gmail App Password in the Settings panel above to enable inbox alerts."
-                })
+                    "error": "Set GMAIL_APP_PASSWORD in your environment or .env file to check inbox replies."
+                }, 200)
                 return
             alerts = check_company_email_replies(jobs_snapshot, cfg_now)
             with STATE_LOCK:
@@ -2328,73 +2723,397 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     f"  -> {a['company']} ({a.get('role_title') or a['subject']}) | "
                     f"Resume: {a.get('resume_file') or 'N/A'} | JD: {a.get('jd_url') or 'N/A'}"
                 )
-            self._send_json({"ok": True, "count": len(alerts)})
+            self._send_json({"ok": True, "count": len(alerts)}, 200)
 
-        elif self.path == "/api/sync-excel":
+        elif path == "/api/sync-excel":
             with STATE_LOCK:
-                path = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-            add_log(f"Excel tracker updated: {path}")
-            self._send_json({"ok": True})
+                path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+            add_log(f"Excel tracker updated: {path_out}")
+            self._send_json({"ok": True}, 200)
 
-        elif self.path == "/api/open-excel":
+        elif path == "/api/open-excel":
             with STATE_LOCK:
-                path = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+                path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             try:
-                os.startfile(path)
+                os.startfile(path_out)
             except AttributeError:
-                webbrowser.open(Path(path).as_uri())
-            self._send_json({"ok": True})
+                webbrowser.open(Path(path_out).as_uri())
+            self._send_json({"ok": True}, 200)
 
         else:
-            self.send_error(404)
+            self._send_json({"ok": False, "error": "Not found"}, 404)
 
     def log_message(self, format, *args):
         pass
 
 
 def main():
-    os.makedirs(USER_CONFIG_INTERNAL["resumes_dir"], exist_ok=True)
+    auto_crop_white_border_icons()
+    rdir = (USER_CONFIG_INTERNAL.get("resumes_dir") or "").strip()
+    if rdir:
+        os.makedirs(rdir, exist_ok=True)
     APP_STATE["filed_sites"] = load_filed_sites()
     APP_STATE["custom_sites"] = load_saved_custom_sites()
-    previously_applied = load_applied_history()
 
-    add_log(f"Jobs Hunter ready. Resumes folder: {USER_CONFIG_INTERNAL['resumes_dir']}")
+    add_log(f"JobHunter AI App ready. Resumes folder: {rdir or 'Not set'}")
     add_log(f"Loaded {len(APP_STATE['filed_sites'])} saved auto-fill site(s).")
-
-    for site in list(APP_STATE["custom_sites"]):
-        try:
-            jobs = ai_scrape_custom_url(site["url"], USER_CONFIG_INTERNAL)
-            unapplied_custom = [
-                j for j in jobs
-                if normalize_job_id(j["title"], j["company"], j["applyUrl"]) not in previously_applied
-            ]
-            APP_STATE["jobs"].extend(unapplied_custom)
-        except Exception:
-            pass
 
     if "--no-autofetch" not in sys.argv:
         threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
-
     threading.Thread(target=email_monitor_loop, daemon=True).start()
 
-    port = int(os.environ.get("PORT", 8000))
+    port = int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), JobHunterAppHandler)
     lan_ip = get_lan_ip()
-
     print("=" * 64)
-    print("  Jobs Hunter (PC + Mobile) is LIVE!")
-    print(f"  -> Live URL:       {LIVE_SITE_URL}")
+    print("  JobHunter AI App (PC + Mobile + PWA) is LIVE!")
     print(f"  -> Open on PC:     http://127.0.0.1:{port}")
     print(f"  -> Open on Mobile: http://{lan_ip}:{port}  (same Wi-Fi)")
     print("  Press Ctrl+C to stop.")
     print("=" * 64)
 
-    webbrowser.open(f"http://127.0.0.1:{port}")
+    if not os.environ.get("RENDER") and "--no-browser" not in sys.argv:
+        webbrowser.open(f"http://127.0.0.1:{port}")
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Jobs Hunter...")
+        print("\nShutting down JobHunter AI App...")
         server.server_close()
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Job Hunter</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #ffffff;
+      color: #1f2937;
+      line-height: 1.55;
+    }
+
+    .top-banner {
+      background: #fae6e4;
+      height: 112px;
+      width: 100%;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: -36px auto 56px;
+      padding: 0 20px;
+    }
+
+    .badge {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      background: #fde7d2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 34px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: 32px;
+      font-weight: 700;
+      color: #111827;
+      letter-spacing: -0.02em;
+    }
+
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: #374151;
+    }
+
+    .section-label {
+      font-weight: 700;
+      font-size: 15px;
+      margin: 0 0 18px;
+      color: #111827;
+    }
+
+    .feature-card {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: #ffffff;
+      border: 1px solid #eceff3;
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    }
+
+    .feature-card:hover {
+      border-color: #2563eb;
+      box-shadow: 0 4px 14px rgba(17, 24, 39, 0.06);
+      transform: translateY(-1px);
+    }
+
+    .feature-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 6px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #111827;
+    }
+
+    .feature-desc {
+      margin: 0;
+      font-size: 15px;
+      color: #374151;
+    }
+
+    .closing-note {
+      margin: 24px 0 22px;
+      font-size: 15px;
+      color: #111827;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .btn-primary {
+      display: inline-block;
+      background: #111827;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      padding: 11px 22px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    .btn-primary:hover {
+      background: #2563eb;
+    }
+
+    .btn-secondary {
+      display: inline-block;
+      background: #ffffff;
+      color: #111827;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .btn-secondary:hover {
+      border-color: #9ca3af;
+      background: #f9fafb;
+    }
+
+    .hidden {
+      display: none;
+    }
+
+    .landing-box {
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 24px;
+      background: #fafafa;
+    }
+
+    .landing-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+
+    .landing-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-top: 16px;
+    }
+
+    .panel {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 16px;
+    }
+
+    .panel h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      color: #111827;
+    }
+
+    .panel p {
+      margin: 0;
+      font-size: 14px;
+      color: #4b5563;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-banner"></div>
+
+  <main class="container">
+    <!-- Welcome / Intro Screen -->
+    <section id="welcome-screen" aria-label="Welcome to Job Hunter">
+      <div class="badge" aria-hidden="true">✍️</div>
+      <h1>Job Hunter</h1>
+      <p class="lead">
+        Welcome to JobHunter, your workspace for finding matching roles across job portals,
+        preparing tailored application details, and tracking your progress so you can focus on
+        landing the right opportunity.
+      </p>
+
+      <p class="section-label">With JobHunter, you can:</p>
+
+      <button type="button" class="feature-card" data-target="panel-profile">
+        <h2 class="feature-title"><span>📢</span><span>Get feedback &amp; prep your profile</span></h2>
+        <p class="feature-desc">
+          Keep your profile details, target role, and local resumes folder aligned before applying.
+          Click to open the main landing workspace.
+        </p>
+      </button>
+
+      <button type="button" class="feature-card" data-target="panel-roles">
+        <h2 class="feature-title"><span>🧠</span><span>Personalize &amp; filter for each role</span></h2>
+        <p class="feature-desc">
+          Fetch and filter matching openings across portals so your search stays focused on relevant
+          roles. Click to open the main landing workspace.
+        </p>
+      </button>
+
+      <button type="button" class="feature-card" data-target="panel-tracker">
+        <h2 class="feature-title"><span>✍️</span><span>Streamline applications &amp; tracking</span></h2>
+        <p class="feature-desc">
+          Use auto-fill details, save application notes, and keep your tracker updated in one place.
+          Click to open the main landing workspace.
+        </p>
+      </button>
+
+      <p class="closing-note">
+        <strong>🦄 Don't let scattered portals and manual tracking slow down your search.</strong>
+        Click Get Started to open the main landing workspace.
+      </p>
+
+      <div class="actions">
+        <button type="button" id="get-started-btn" class="btn-primary">Get Started</button>
+        <a href="https://jobhunter.ai/" target="_blank" rel="noopener noreferrer" class="btn-secondary">
+          Reference Page
+        </a>
+      </div>
+    </section>
+
+    <!-- Main Landing / Workspace View -->
+    <section id="landing-workspace" class="hidden" aria-label="JobHunter AI Landing Workspace">
+      <div class="landing-header">
+        <div>
+          <h2 style="margin: 0 0 4px; font-size: 24px; color: #111827;">JobHunter AI Landing</h2>
+          <p style="margin: 0; font-size: 14px; color: #4b5563;">
+            Main workspace view — connect or embed your `jobhunter_app.py` sections here.
+          </p>
+        </div>
+        <button type="button" id="back-welcome-btn" class="btn-secondary">← Back to Welcome</button>
+      </div>
+
+      <div class="landing-box">
+        <p style="margin: 0 0 12px; font-size: 15px; color: #1f2937;">
+          You are now on the <strong>JobHunter AI</strong> landing view. Replace or connect each
+          panel below with your live <code>jobhunter_app.py</code> profile, job feed, and tracker
+          controls.
+        </p>
+
+        <div class="landing-grid">
+          <div id="panel-profile" class="panel">
+            <h3>Profile &amp; Resumes</h3>
+            <p>Target role, location, contact info, and resumes folder setup.</p>
+          </div>
+          <div id="panel-roles" class="panel">
+            <h3>Matching Roles</h3>
+            <p>Portal feed, keyword/region filters, and role matching scores.</p>
+          </div>
+          <div id="panel-tracker" class="panel">
+            <h3>Auto-Fill &amp; Tracker</h3>
+            <p>Application form details, notes, and applied-role tracking.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const welcomeScreen = document.getElementById("welcome-screen");
+      const landingWorkspace = document.getElementById("landing-workspace");
+      const getStartedBtn = document.getElementById("get-started-btn");
+      const backWelcomeBtn = document.getElementById("back-welcome-btn");
+      const featureCards = document.querySelectorAll(".feature-card");
+
+      function openLanding(panelId) {
+        welcomeScreen.classList.add("hidden");
+        landingWorkspace.classList.remove("hidden");
+        landingWorkspace.scrollIntoView({ behavior: "smooth", block: "start" });
+
+        if (panelId) {
+          const panel = document.getElementById(panelId);
+          if (panel) {
+            panel.style.borderColor = "#2563eb";
+            setTimeout(function () {
+              panel.style.borderColor = "#e5e7eb";
+            }, 1400);
+          }
+        }
+      }
+
+      function openWelcome() {
+        landingWorkspace.classList.add("hidden");
+        welcomeScreen.classList.remove("hidden");
+        welcomeScreen.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      getStartedBtn.addEventListener("click", function () {
+        openLanding();
+      });
+
+      featureCards.forEach(function (card) {
+        card.addEventListener("click", function () {
+          openLanding(card.getAttribute("data-target"));
+        });
+      });
+
+      backWelcomeBtn.addEventListener("click", openWelcome);
+    })();
+  </script>
+</body>
+</html>
+
 
 
 if __name__ == "__main__":
