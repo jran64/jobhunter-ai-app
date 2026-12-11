@@ -1910,10 +1910,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
       <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
         <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span></button>
-      <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
+        <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
       </div>
       <div class="log-box" id="activityLogs"></div>
-    </section></div>
+    </section>
+  </div>
+
   <!-- Filter Bar -->
   <section class="filter-bar">
     <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
@@ -1925,7 +1927,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <label class="select-all-lbl" style="white-space:nowrap;">
       <input type="checkbox" id="unappliedOnlyToggle" checked /> Unapplied Only
     </label>
-     <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
+    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
   </section>
 
   <!-- Jobs Table -->
@@ -2785,4 +2787,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-```[cite: 1]
