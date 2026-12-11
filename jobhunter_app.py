@@ -1817,7 +1817,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
       <div>
         <h1>JobHunter AI App (PC &amp; Mobile)</h1>
-        <p>Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, check, and track—all in one place!</p>
+        <p><strong>Stop losing track of opportunities!</strong> Still job hunting the old-fashioned way? Apply smarter, automate the boring stuff, track every opportunity, and stay one step ahead—all with one app!</p>
       </div>
     </div>
     <div class="header-meta">
