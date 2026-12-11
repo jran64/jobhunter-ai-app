@@ -58,12 +58,10 @@ MANIFEST_FILE = os.path.join(APP_DIR, "manifest.json")
 OFFLINE_FILE = os.path.join(APP_DIR, "offline.html")
 
 APP_TAGLINE = (
-    "Stop losing track of opportunities!"
+    "Stop losing track of opportunities!"      
     "Still job hunting the old-fashioned way? Apply smarter, automate the boring stuff, "
     "track every opportunity, and stay one step ahead—all with one app!"
-
 )
-
 
 def load_local_env(env_path: str) -> None:
     if not os.path.exists(env_path):
