@@ -1370,7 +1370,7 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
     else:
         if not is_ok and _has_word(f"{(job.get('location') or '').lower()} {title_lower}", NON_INDIA_LOCATIONS):
             return None
-        reason = reason if is_ok else ("India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "Custom Site / Remote")
+        reason = reason if is_ok else ("India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "International / Global")
         opp_bonus = opp_bonus if is_ok else 5
         title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 25.0
 
@@ -1458,7 +1458,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
                     formatted = format_job_for_ui({
                         "title": it.get("title", "Operations & Analytics Role"),
                         "company": it.get("company") or company_guess,
-                        "location": it.get("location") or "Remote / Global",
+                        "location": it.get("location") or "International / Global",
                         "description": it.get("description") or it.get("title", ""),
                         "url": urllib.parse.urljoin(target_url, it.get("url") or target_url),
                         "source": f"AI Scrape ({domain})",
@@ -1483,7 +1483,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
             formatted = format_job_for_ui({
                 "title": clean_title,
                 "company": company_guess,
-                "location": "Remote / Global",
+                "location": "International / Global",
                 "description": clean_title,
                 "url": urllib.parse.urljoin(target_url, href),
                 "source": f"Custom Scrape ({domain})",
@@ -1500,7 +1500,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict) -> list[dict]:
         fallback = format_job_for_ui({
             "title": f"{company_guess} — {page_title[:45]}",
             "company": company_guess,
-            "location": "Remote / Global",
+            "location": "International / Global",
             "description": page_title,
             "url": target_url,
             "source": f"Custom Scrape ({domain})",
@@ -1777,7 +1777,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .score-big { font-size: 1.15rem; font-weight: 800; color: #15803d; }
     .progress-bar { width: 92px; height: 6px; background: #e2e8f0; border-radius: 999px; margin-top: 6px; overflow: hidden; }
     .progress-fill { height: 100%; background: #16a34a; }
-    .pill-stat { display: inline-block; font-size: 0.73rem; font-weight: 600; padding: 3px 7px; border-radius: 5px; margin: 2px; background: #f1f5f9; }
     .skill-chip { display: inline-block; font-size: 0.73rem; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; margin: 2px; }
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
@@ -1886,11 +1885,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="site-chips" id="portalLinks"></div>
       <div class="site-chips" id="siteChips"></div>
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
-      <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (bulleted JD + clickable JD Link &amp; Resume Link)</div>
+      <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (auto-updated on apply, bulleted JD + clickable JD Link &amp; Resume Link)</div>
       <div class="meta-line"><strong>Session Rule:</strong> Applied jobs turn green now and automatically clear when you close/reopen the browser.</div>
       <div class="btn-row">
         <button class="btn btn-blue" id="fetchSelectedPortalsBtn">Fetch Selected Sites</button>
-        <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 14 Live Boards</button>
+        <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 10 Portals</button>
         <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
         <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker <span class="pro-badge">PRO</span></button>
       </div>
@@ -1908,19 +1907,19 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 
   <!-- Filter Bar -->
+ <!-- Filter Bar -->
   <section class="filter-bar">
     <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
-    <select id="regionFilter" style="max-width:210px;">
-      <option value="all">All High-Opportunity</option>
-      <option value="india">Explicit India / APAC</option>
-      <option value="global">Global Remote</option>
+    <select id="regionFilter" style="max-width:230px;">
+      <option value="all">All Opportunities</option>
+      <option value="india">India / APAC</option>
+      <option value="global">International / Global</option>
     </select>
-    <div style="display:flex;align-items:center;gap:8px;font-size:0.83rem;font-weight:600;">
-      <span>Min Score:</span>
-      <input type="range" id="scoreSlider" min="75" max="100" value="75" />
-      <span id="scoreVal">75</span>
-    </div>
-    <button class="btn btn-outline" id="updateExcelBtn">Update Excel Now</button>
+    <label class="select-all-lbl" style="white-space:nowrap;">
+      <input type="checkbox" id="unappliedOnlyToggle" checked /> Unapplied Only
+    </label>
+    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
+  </section>
     <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
   </section>
 
@@ -1931,7 +1930,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <tr>
           <th>Role &amp; Platform</th>
           <th>Score</th>
-          <th>Breakdown</th>
           <th>Matched Skills</th>
           <th>Resume &amp; Actions</th>
         </tr>
@@ -2057,6 +2055,23 @@ async function fetchState() {
   renderAll();
 }
 
+function matchesRegionFilter(job, reg) {
+  if (reg === "all") return true;
+  const loc = String(job.location || "").toLowerCase();
+  const label = String(job.regionLabel || "").toLowerCase();
+  const tag = String(job.regionTag || "").toLowerCase();
+  const isIndia =
+    tag === "india" ||
+    label.includes("india") ||
+    /\b(india|hyderabad|bengaluru|bangalore|mumbai|pune|chennai|delhi|ncr|gurgaon|gurugram|noida|kolkata|apac)\b/.test(loc);
+
+  if (reg === "india") return isIndia;
+  if (reg === "global") {
+    return !isIndia || /\b(international|global|worldwide|remote|anywhere)\b/.test(`${loc} ${label}`);
+  }
+  return true;
+}
+
 function renderAll() {
   const cfg = state.user_config || {};
   if (!configHydrated) {
@@ -2146,18 +2161,16 @@ function renderAll() {
 
   const fetchBtn = document.getElementById("fetchBoardsBtn");
   fetchBtn.disabled = state.fetching_boards;
-  fetchBtn.textContent = state.fetching_boards ? "Fetching 14 Boards..." : "Fetch All 14 Live Boards";
+  fetchBtn.textContent = state.fetching_boards ? "Fetching Portals..." : "Fetch All 10 Portals";
 
   const q = document.getElementById("searchInput").value.trim().toLowerCase();
   const reg = document.getElementById("regionFilter").value;
-  const minScore = Number(document.getElementById("scoreSlider").value);
 
   const filtered = (state.jobs || []).filter(j => {
-    const okScore = j.score >= minScore;
-    const okReg = reg === "all" || j.regionTag === reg;
+    const okReg = matchesRegionFilter(j, reg);
     const skillsStr = (j.matchedSkills || []).map(s => s.name.toLowerCase()).join(" ");
     const okQ = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q) || skillsStr.includes(q);
-    return okScore && okReg && okQ;
+    return okReg && okQ;
   });
 
   const unapplied = filtered.filter(j => !j.applied).length;
@@ -2194,13 +2207,8 @@ function renderAll() {
           ${filedBadge}
         </td>
         <td>
-          <div class="score-big">${Number(j.score).toFixed(1)}</div>
+          <div class="score-big">${Number(j.score).toFixed(1)}%</div>
           <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.score)}%"></div></div>
-        </td>
-        <td>
-          <span class="pill-stat">Skills: ${esc(j.skillsScore)}</span>
-          <span class="pill-stat">Title: ${esc(j.titleScore)}</span>
-          <span class="pill-stat">Seniority: ${esc(j.seniorityScore)}</span>
         </td>
         <td>${skillsHtml}</td>
         <td>
@@ -2264,7 +2272,7 @@ document.getElementById("fetchSelectedPortalsBtn").addEventListener("click", asy
     const data = await res.json();
     if (data.error) showToast("Error: " + data.error);
     else {
-      showToast(`Processed ${data.processed} ticked site(s), added ${data.added} job(s).`);
+      showToast(`Processed ${data.processed} ticked site(s), added ${data.added} job(s) & synced Excel.`);
       await fetchState();
     }
   } finally {
@@ -2311,7 +2319,7 @@ document.getElementById("addSiteBtn").addEventListener("click", async () => {
     const data = await res.json();
     if (data.error) showToast("Error: " + data.error);
     else {
-      showToast(`Added ${data.added} matching job(s)!`);
+      showToast(`Added ${data.added} matching job(s) & updated Excel!`);
       input.value = "";
       await fetchState();
     }
@@ -2335,7 +2343,7 @@ document.getElementById("siteChips").addEventListener("click", async (e) => {
 
 document.getElementById("fetchBoardsBtn").addEventListener("click", async () => {
   await fetch("/api/fetch-boards", { method: "POST" });
-  showToast("Fetching all 14 live job boards...");
+  showToast("Fetching live job boards...");
   fetchState();
 });
 
@@ -2408,26 +2416,16 @@ tbody.addEventListener("click", async (e) => {
       try { await navigator.clipboard.writeText(job.coverNote); } catch {}
       if (job.applyUrl && job.applyUrl !== "#") window.open(job.applyUrl, "_blank", "noopener");
       if (!job.previouslyFiledSite) {
-        showToast("Marked Applied (Green) & Excel updated! Will auto-remove once browser closes.");
+        showToast("Marked Applied (Green) & Excel auto-updated! Will auto-remove once browser closes.");
       }
     } else {
-      showToast("Reverted to unapplied.");
+      showToast("Reverted to unapplied & Excel auto-updated.");
     }
   }
 });
 
 document.getElementById("searchInput").addEventListener("input", renderAll);
 document.getElementById("regionFilter").addEventListener("change", renderAll);
-document.getElementById("scoreSlider").addEventListener("input", (e) => {
-  document.getElementById("scoreVal").textContent = e.target.value;
-  renderAll();
-});
-
-document.getElementById("updateExcelBtn").addEventListener("click", async () => {
-  await fetch("/api/sync-excel", { method: "POST" });
-  await fetchState();
-  showToast("applied_jobs_tracker.xlsx updated with bulleted JD, JD Links & Resume Links!");
-});
 
 document.getElementById("openExcelBtn").addEventListener("click", () => {
   openUpgradeModal("Open Excel Tracker");
@@ -2696,7 +2694,11 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                         APP_STATE["filed_sites"] = record_filed_site(job, USER_CONFIG_INTERNAL)
                     sync_filed_flags_locked()
                     save_applied_history_from_jobs(APP_STATE["jobs"])
-                    update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+                    path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+                else:
+                    path_out = ""
+            if path_out:
+                add_log(f"Auto-synced Excel tracker: {os.path.basename(path_out)}")
             self._send_json({"ok": True}, 200)
 
         elif path == "/api/check-replies":
