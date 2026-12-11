@@ -192,9 +192,10 @@ PRIVACY_HTML = """<!doctype html>
     <h2>2. External Job Portals &amp; Pro Features</h2>
     <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
     <h2>3. Data Control &amp; Contact</h2>
-    <p>You can update or clear saved configuration and tracker files in your data directory or contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a>.</p>
-  </main>
-</body>
+        <p>You can update or clear saved profile settings, resumes, and tracker files in your configured data directory (such as <code>jobhunter_data/</code>), or reset session state in your browser. Please note that on ephemeral cloud hosting (such as standard Render instances), local files in the data directory may reset when the service restarts or redeploys unless persistent storage is configured.</p>
+        <p>For questions, data requests, or Pro inquiries, contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a> or email <strong>becalm4now@gmail.com</strong>.</p>
+     </main>
+    </body>
 </html>
 """
 
