@@ -1887,6 +1887,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
       <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (auto-updated on apply, bulleted JD + clickable JD Link &amp; Resume Link)</div>
       <div class="meta-line"><strong>Session Rule:</strong> Applied jobs turn green now and automatically clear when you close/reopen the browser.</div>
+      <div class="field-wrap" style="margin-bottom:8px;">
+        <label for="disciplineKeyword">Discipline / Role Keyword (Optional filter for fetched site roles)</label>
+        <input
+          type="text"
+          id="disciplineKeyword"
+          placeholder="e.g. Data Analyst, QA, Audit, Power BI, Operations..."
+        />
+      </div>
       <div class="btn-row">
         <button class="btn btn-blue" id="fetchSelectedPortalsBtn">Fetch Selected Sites</button>
         <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 10 Portals</button>
@@ -1900,14 +1908,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
       <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
         <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span></button>
-        <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
+      <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
       </div>
       <div class="log-box" id="activityLogs"></div>
-    </section>
-  </div>
-
+    </section></div>
   <!-- Filter Bar -->
- <!-- Filter Bar -->
   <section class="filter-bar">
     <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
     <select id="regionFilter" style="max-width:230px;">
@@ -1918,9 +1923,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <label class="select-all-lbl" style="white-space:nowrap;">
       <input type="checkbox" id="unappliedOnlyToggle" checked /> Unapplied Only
     </label>
-    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
-  </section>
-    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
+     <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
   </section>
 
   <!-- Jobs Table -->
