@@ -58,8 +58,9 @@ MANIFEST_FILE = os.path.join(APP_DIR, "manifest.json")
 OFFLINE_FILE = os.path.join(APP_DIR, "offline.html")
 
 APP_TAGLINE = (
-    "Tired of job searching? Try this app. A quick, effortless way to apply, auto-fill, "
-    "check, and track—all in one place!"
+    "<strong>Stop losing track of opportunities!</strong> "
+    "Still job hunting the old-fashioned way? Apply smarter, automate the boring stuff, "
+    "track every opportunity, and stay one step ahead—all with one app!"
 )
 
 
