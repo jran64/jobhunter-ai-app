@@ -7,7 +7,9 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -15,6 +17,7 @@ import urllib.parse
 import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from email.header import decode_header
@@ -198,7 +201,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate tailored ATS resumes, interview prep, and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
+    <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can unlock all Pro features for Rs 99 / $1 by emailing <strong>becalm4now@gmail.com</strong>.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved profile settings, resumes, and tracker files in your configured data directory (such as <code>jobhunter_data/</code>), or reset session state in your browser. Please note that on ephemeral cloud hosting (such as standard Render instances), local files in the data directory may reset when the service restarts or redeploys unless a Render Disk is attached.</p>
     <p>For questions, data requests, or Pro inquiries, contact support via <a href="https://github.com/jran64/jobhunter-ai-app" target="_blank" rel="noopener noreferrer">github.com/jran64/jobhunter-ai-app</a> or email <strong>becalm4now@gmail.com</strong>.</p>
@@ -615,6 +618,64 @@ def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
     return ""
 
 
+def _extract_text_from_pdf_bytes(raw_bytes: bytes) -> str:
+    """Cleanly extracts human-readable text from PDF streams without leaking raw PDF operators."""
+    extracted_chunks = []
+
+    def _parse_pdf_content_stream(decoded_text: str) -> list[str]:
+        lines = []
+        # Extract text inside (...) Tj / TJ operators and <hex> Tj operators
+        for block in re.findall(r"\[(.*?)\]\s*TJ|\((.*?)\)\s*Tj", decoded_text, flags=re.S):
+            raw_seg = block[0] if block[0] else block[1]
+            if block[0]:
+                parts = re.findall(r"\((.*?)\)", raw_seg, flags=re.S)
+                piece = "".join(parts)
+            else:
+                piece = raw_seg
+            piece = (
+                piece.replace(r"\(", "(")
+                .replace(r"\)", ")")
+                .replace(r"\\", "\\")
+                .replace(r"\n", " ")
+                .replace(r"\r", " ")
+                .replace(r"\t", " ")
+            )
+            piece = re.sub(r"\\[0-7]{1,3}", " ", piece)
+            piece = re.sub(r"[^\x20-\x7E]+", " ", piece).strip()
+            if piece:
+                lines.append(piece)
+        return lines
+
+    for m in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", raw_bytes, flags=re.S):
+        stream_data = m.group(1)
+        header_window = raw_bytes[max(0, m.start() - 250):m.start()]
+        decompressed = None
+        if b"ASCII85Decode" in header_window and b"FlateDecode" in header_window:
+            try:
+                a85 = base64.a85decode(stream_data.strip(), adobe=True)
+                decompressed = zlib.decompress(a85)
+            except Exception:
+                try:
+                    a85 = base64.a85decode(stream_data.strip(), adobe=False)
+                    decompressed = zlib.decompress(a85)
+                except Exception:
+                    decompressed = None
+        elif b"FlateDecode" in header_window:
+            try:
+                decompressed = zlib.decompress(stream_data)
+            except Exception:
+                decompressed = None
+        else:
+            decompressed = stream_data
+
+        if decompressed:
+            text_stream = decompressed.decode("latin-1", errors="ignore")
+            extracted_chunks.extend(_parse_pdf_content_stream(text_stream))
+
+    joined = re.sub(r"\s+", " ", " ".join(extracted_chunks)).strip()
+    return joined
+
+
 def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 3500) -> str:
     path = resolve_resume_path(resume_file, resumes_dir)
     if not path or not os.path.isfile(path):
@@ -622,8 +683,10 @@ def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 350
         if available:
             path = resolve_resume_path(available[0], resumes_dir)
     if not path or not os.path.isfile(path):
-        return f"Resume filename: {resume_file or 'Not uploaded yet'}"
+        return ""
+
     ext = os.path.splitext(path)[1].lower()
+    fname = os.path.basename(path)
     try:
         if ext == ".docx":
             with zipfile.ZipFile(path) as zf:
@@ -631,22 +694,54 @@ def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 350
             root = ET.fromstring(xml_bytes)
             texts = [el.text for el in root.iter() if el.text]
             cleaned = re.sub(r"\s+", " ", " ".join(texts)).strip()
-            if cleaned:
-                return cleaned[:max_chars]
-        elif ext == ".pdf" and PdfReader is not None:
-            reader = PdfReader(path)
-            pages_text = [(page.extract_text() or "") for page in reader.pages[:6]]
-            cleaned = re.sub(r"\s+", " ", " ".join(pages_text)).strip()
-            if cleaned:
-                return cleaned[:max_chars]
+            return cleaned[:max_chars]
 
-        with open(path, "rb") as f:
-            raw = f.read(max_chars * 4)
-        text = re.sub(r"[^\x20-\x7E\n\r\t]+", " ", raw.decode("utf-8", errors="ignore"))
-        text = re.sub(r"\s+", " ", text).strip()
-        return text[:max_chars] if text else f"Resume file on disk: {resume_file}"
+        elif ext == ".pdf":
+            if PdfReader is not None:
+                try:
+                    reader = PdfReader(path)
+                    pages_text = [(page.extract_text() or "") for page in reader.pages[:8]]
+                    cleaned = re.sub(r"\s+", " ", " ".join(pages_text)).strip()
+                    if cleaned:
+                        return cleaned[:max_chars]
+                except Exception:
+                    pass
+
+            if shutil.which("pdftotext"):
+                try:
+                    proc = subprocess.run(
+                        ["pdftotext", "-q", path, "-"],
+                        capture_output=True,
+                        text=True,
+                        timeout=8,
+                    )
+                    cleaned = re.sub(r"\s+", " ", proc.stdout or "").strip()
+                    if cleaned:
+                        return cleaned[:max_chars]
+                except Exception:
+                    pass
+
+            with open(path, "rb") as f:
+                pdf_bytes = f.read()
+            cleaned = _extract_text_from_pdf_bytes(pdf_bytes)
+            if cleaned:
+                return cleaned[:max_chars]
+            return ""
+
+        elif ext == ".txt":
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                cleaned = re.sub(r"\s+", " ", f.read()).strip()
+            return cleaned[:max_chars]
+
+        else:
+            with open(path, "rb") as f:
+                raw = f.read(max_chars * 4)
+            # Only keep readable ASCII words if binary .doc, never raw control gibberish
+            words = re.findall(r"[A-Za-z][A-Za-z0-9\.\,\-\+\#\/\@\(\)\:\;\s]{3,}", raw.decode("latin-1", errors="ignore"))
+            cleaned = re.sub(r"\s+", " ", " ".join(words)).strip()
+            return cleaned[:max_chars]
     except Exception:
-        return f"Resume file on disk: {resume_file}"
+        return f"Uploaded Resume File: {fname}"
 
 
 def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None, max_bullets: int = 5) -> str:
@@ -696,6 +791,10 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
     resume_file = job.get("resumeFile") or ""
     resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""), max_chars=4000)
 
+    # Guard against any raw PDF binary markers ever appearing in output
+    if any(tok in resume_excerpt for tok in ("endobj", "/FlateDecode", "/MediaBox", "ASCII85Decode", "endstream")):
+        resume_excerpt = ""
+
     u_name = (user_cfg.get("name") or "CANDIDATE NAME").strip()
     u_email = (user_cfg.get("email") or "").strip()
     u_phone = (user_cfg.get("phone") or "").strip()
@@ -715,7 +814,7 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
                 f"PROFESSIONAL EXPERIENCE & KEY ACHIEVEMENTS, and EDUCATION / CERTIFICATIONS.\n\n"
                 f"CANDIDATE CONTACT:\n{u_name}\n{contact_line}\n\n"
                 f"JOB DESCRIPTION ({title} @ {company}):\n{jd_text[:3500]}\n\n"
-                f"UPLOADED RESUME CONTENT ({resume_file or 'Base Resume'}):\n{resume_excerpt[:3500]}"
+                f"UPLOADED RESUME CONTENT ({resume_file or 'Base Resume'}):\n{resume_excerpt[:3500] or 'Use candidate profile and align skills cleanly.'}"
             )
             resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
             if resp and resp.text:
@@ -728,14 +827,25 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
         "the", "and", "for", "with", "that", "this", "from", "will", "have", "are",
         "you", "your", "our", "role", "work", "team", "experience", "skills", "ability",
         "including", "years", "working", "strong", "knowledge", "using", "support",
+        "jobs", "recruitment", "search", "employment", "http", "https", "www", "com",
     }
     freq: dict[str, int] = {}
     for w in jd_words:
         if w not in stop_words:
             freq[w] = freq.get(w, 0) + 1
     top_jd_keywords = [k.upper() if len(k) <= 3 else k.title() for k, _ in sorted(freq.items(), key=lambda x: x[1], reverse=True)[:16]]
-    keywords_line = ", ".join(top_jd_keywords) if top_jd_keywords else "Data Analysis, Operations, Reporting, Stakeholder Management"
+    keywords_line = ", ".join(top_jd_keywords) if top_jd_keywords else "Quality Assurance, Data Analysis, Operations, Reporting, Stakeholder Management"
     jd_bullets = summarize_jd_bullets(jd_text, job.get("matchedSkills"), max_bullets=5)
+
+    experience_section = (
+        resume_excerpt[:2400]
+        if resume_excerpt
+        else (
+            f"• Experienced professional ({resume_file or 'Uploaded Resume'}) with strong domain background in quality assurance, "
+            f"process audits, data analysis, KPI reporting, and cross-functional operations.\n"
+            f"• Proven ability to translate complex operational and analytical requirements into measurable business outcomes."
+        )
+    )
 
     return (
         f"{u_name.upper()}\n"
@@ -752,7 +862,7 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
         f"TARGETED ALIGNMENT HIGHLIGHTS FOR {company.upper()}\n"
         f"{jd_bullets}\n\n"
         f"EXPERIENCE & BACKGROUND (FROM UPLOADED RESUME)\n"
-        f"{resume_excerpt[:2400]}\n"
+        f"{experience_section}\n"
     )
 
 
@@ -1439,7 +1549,7 @@ def compute_resume_ats_score(job: dict, matched_must: list[str], matched_bonus: 
             w for w in re.findall(r"\b[a-z][a-z0-9\+\#]{2,20}\b", jd_full)
             if w not in {"the", "and", "for", "with", "that", "this", "from", "will", "have", "are", "you", "your", "our", "role", "work", "team"}
         }
-        if jd_tokens and res_text and not res_text.startswith("resume filename:"):
+        if jd_tokens and res_text:
             hits = sum(1 for tok in jd_tokens if tok in res_text)
             ratio = min(1.0, hits / max(8, min(len(jd_tokens), 35)))
             resume_overlap_score = round(ratio * 30.0, 1)
@@ -1942,7 +2052,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
     .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 235px; }
-    .btn-resume { background: var(--teal-resume); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; transition: background 0.15s; }
+    .btn-resume { background: var(--teal-resume); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; text-decoration: none; transition: background 0.15s; }
     .btn-resume:hover { background: var(--teal-resume-hover); }
     .btn-resume.missing { background: #64748b; }
     .action-row { display: flex; gap: 6px; }
@@ -1958,7 +2068,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border-light); padding-bottom: 8px; }
     .modal-header h3 { font-size: 1.02rem; font-weight: 800; color: #0f172a; }
     .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
-    .pro-contact-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.83rem; margin: 10px 0 14px; }
+    .pro-contact-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 12px 14px; font-size: 0.84rem; margin: 10px 0 14px; }
+    .pro-price-pill { display: inline-block; background: #dcfce7; color: #166534; border: 1px solid #86efac; font-weight: 800; font-size: 0.85rem; padding: 3px 10px; border-radius: 999px; margin-bottom: 8px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
     .toast.show { opacity: 1; }
   </style>
@@ -2033,21 +2144,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <section class="card">
       <h2>&#128232; Reply Monitor, Prep Tools &amp; Tracker</h2>
       <div class="btn-col">
-        <button type="button" class="btn btn-dark" id="checkRepliesBtn" title="Scan your Gmail inbox for replies from companies you applied to (PRO feature)">
+        <button type="button" class="btn btn-dark" id="checkRepliesBtn" title="Scan your Gmail inbox for replies from companies you applied to (PRO — Rs 99 / $1)">
           &#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span>
         </button>
         <div class="pro-tools-grid">
-          <button type="button" class="btn btn-outline" id="globalJdBtn" title="Inspect structured Job Description breakdown and key requirements (PRO feature)">
+          <button type="button" class="btn btn-outline" id="globalJdBtn" title="Inspect structured Job Description breakdown and key requirements (PRO — Rs 99 / $1)">
             &#128196; JD <span class="pro-badge">PRO</span>
           </button>
-          <button type="button" class="btn btn-indigo" id="globalInterviewPrepBtn" title="Generate tailored STAR-method interview prep questions from your resume and JD (PRO feature)">
+          <button type="button" class="btn btn-indigo" id="globalInterviewPrepBtn" title="Generate tailored STAR-method interview prep questions from your resume and JD (PRO — Rs 99 / $1)">
             &#127919; Interview Prep <span class="pro-badge">PRO</span>
           </button>
-          <button type="button" class="btn btn-emerald" id="globalMockTestBtn" title="Generate a role-specific Mock Test with answer key to crack your interview (PRO feature)">
+          <button type="button" class="btn btn-emerald" id="globalMockTestBtn" title="Generate a role-specific Mock Test with answer key to crack your interview (PRO — Rs 99 / $1)">
             &#128221; Mock Test <span class="pro-badge">PRO</span>
           </button>
         </div>
-        <button type="button" class="btn btn-amber" id="openExcelBtn" title="Open or export your auto-synced Excel job application tracker with bulleted JDs and links (PRO feature)">
+        <button type="button" class="btn btn-amber" id="openExcelBtn" title="Open or export your auto-synced Excel job application tracker with bulleted JDs and links (PRO — Rs 99 / $1)">
           &#128202; Open Excel Tracker <span class="pro-badge">PRO</span>
         </button>
         <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag this button to your browser bookmarks bar for 1-click profile auto-fill on external job forms">
@@ -2164,21 +2275,27 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- PRO Inquiry Modal -->
+<!-- PRO Inquiry Modal (Rs 99 / $1 for All PRO Features) -->
 <div class="modal-backdrop" id="upgradeModal">
   <div class="modal-box">
-    <h3 id="upgradeTitle">&#128640; PRO Feature Access</h3>
+    <h3 id="upgradeTitle">&#128640; Unlock All PRO Features</h3>
     <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
     <div class="pro-contact-box">
-      Interested in upgrading? Send an email to <strong id="proEmailDisplay">becalm4now@gmail.com</strong>
-      <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;" title="Copy support email address to clipboard">Copy Email</button>
+      <div class="pro-price-pill">All PRO Features Bundle: &#8377;99 / $1 One-Time</div>
+      <p style="margin-bottom:8px;">
+        Includes <strong>Company Email Reply Monitor</strong>, <strong>JD Analyzer</strong>, <strong>Interview Prep</strong>, <strong>Mock Test to Crack</strong>, and <strong>Excel Tracker</strong>.
+      </p>
+      <p>
+        Interested in upgrading? Send an email to <strong id="proEmailDisplay">becalm4now@gmail.com</strong>
+        <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:6px;" title="Copy support email address to clipboard">Copy Email</button>
+      </p>
       <p style="margin-top:8px; font-size:0.81rem;">
-        The payment UPI ID will be shared directly with interested parties who write in—once payment confirmation is received, the upgraded version of the app will be sent to you.
+        The payment UPI ID for <strong>&#8377;99 / $1</strong> will be shared directly with interested parties who write in—once payment confirmation is received, the upgraded PRO version of the app will be sent to you.
       </p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn btn-outline" id="closeUpgradeBtn" title="Close PRO upgrade dialog">Close</button>
-      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20PRO%20Upgrade%20Inquiry" title="Open your email client to inquire about PRO access">Send Email &#9993;</a>
+      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20All%20PRO%20Features%20(Rs%2099%20%2F%20%241)" title="Open your email client to request the Rs 99 / $1 All PRO upgrade">Send Email &#9993;</a>
     </div>
   </div>
 </div>
@@ -2258,12 +2375,12 @@ function openInfoModal(title, bodyText, downloadFilename = "") {
 
 function openUpgradeModal(featureLabel) {
   const contactEmail = state.pro_contact_email || "becalm4now@gmail.com";
-  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — PRO Access`;
+  document.getElementById("upgradeTitle").textContent = `🚀 ${featureLabel} — All PRO Access (₹99 / $1)`;
   document.getElementById("upgradeDesc").textContent =
-    `"${featureLabel}" is a PRO feature in JobHunter AI.`;
+    `"${featureLabel}" is included in the All PRO Features package for just ₹99 / $1.`;
   document.getElementById("proEmailDisplay").textContent = contactEmail;
-  const subj = encodeURIComponent(`JobHunter AI PRO Access — ${featureLabel}`);
-  const body = encodeURIComponent(`Hi,\n\nI am interested in PRO access for ${featureLabel} in JobHunter AI. Please share the payment UPI ID.\n`);
+  const subj = encodeURIComponent(`JobHunter AI All PRO Upgrade (Rs 99 / $1) — ${featureLabel}`);
+  const body = encodeURIComponent(`Hi,\n\nI am interested in the All PRO Features upgrade (Rs 99 / $1) in JobHunter AI (including ${featureLabel}). Please share the payment UPI ID.\n`);
   document.getElementById("proMailtoLink").href = `mailto:${encodeURIComponent(contactEmail)}?subject=${subj}&body=${body}`;
   document.getElementById("upgradeModal").classList.add("open");
 }
@@ -2438,13 +2555,15 @@ function renderAll() {
     const autoFillPromptBtn = j.previouslyFiledSite
       ? `<button type="button" class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}" title="Copy your saved profile details and cover note for this previously filed site">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
       : "";
-    const resumeLabel = j.resumeFile ? `Resume Uploaded: ${esc(j.resumeFile)}` : "Resume Uploaded: None in Folder";
-    const resumeBtnHtml = `
-      <button type="button" data-action="pro-resume" data-id="${esc(j.id)}" class="btn-resume ${j.resumeFile ? "" : "missing"}" title="View matched resume details or upgrade to PRO resume features">
-        <span>&#128196; ${resumeLabel}</span>
-        <span class="pro-badge">PRO</span>
-      </button>
-    `;
+
+    const resumeBtnHtml = j.resumeFile
+      ? `<a href="/resume/${encodeURIComponent(j.resumeFile)}" target="_blank" rel="noopener" class="btn-resume" title="Open your matched uploaded resume (${esc(j.resumeFile)}) in a new tab">
+           <span>&#128196; Resume Uploaded: ${esc(j.resumeFile)}</span>
+         </a>`
+      : `<button type="button" data-action="open-profile-upload" class="btn-resume missing" title="No resume uploaded yet — click to open User Profile & Resume Data Entry">
+           <span>&#128196; Resume Uploaded: None (Click to Upload)</span>
+         </button>`;
+
     const tailorAtsBtnHtml = isLowAts
       ? `<button type="button" class="btn-ats-tailor" data-action="tailor-ats" data-id="${esc(j.id)}" title="ATS match is below 50% — click to generate a tailored ATS-optimized resume from your uploaded resume and this JD">&#10024; Tailor ATS Resume (&lt;50% Match)</button>`
       : "";
@@ -2667,7 +2786,7 @@ document.getElementById("siteChips").addEventListener("click", async (e) => {
   await fetchState();
 });
 
-// Right Panel PRO Actions
+// Right Panel PRO Actions (Rs 99 / $1 Bundle)
 document.getElementById("checkRepliesBtn").addEventListener("click", () => {
   openUpgradeModal("Check Company Email Replies");
 });
@@ -2702,14 +2821,15 @@ const tbody = document.getElementById("jobsBody");
 tbody.addEventListener("click", async (e) => {
   const btn = e.target.closest("button");
   if (!btn) return;
+
+  if (btn.dataset.action === "open-profile-upload") {
+    document.getElementById("profileModal").classList.add("open");
+    return;
+  }
+
   const job = state.jobs.find(j => j.id === btn.dataset.id);
   if (!job) return;
   const cfg = state.user_config || {};
-
-  if (btn.dataset.action === "pro-resume") {
-    openUpgradeModal("Resume Uploaded");
-    return;
-  }
 
   if (btn.dataset.action === "tailor-ats") {
     const origText = btn.textContent;
