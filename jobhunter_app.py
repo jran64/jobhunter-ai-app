@@ -619,12 +619,10 @@ def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
 
 
 def _extract_text_from_pdf_bytes(raw_bytes: bytes) -> str:
-    """Cleanly extracts human-readable text from PDF streams without leaking raw PDF operators."""
     extracted_chunks = []
 
     def _parse_pdf_content_stream(decoded_text: str) -> list[str]:
         lines = []
-        # Extract text inside (...) Tj / TJ operators and <hex> Tj operators
         for block in re.findall(r"\[(.*?)\]\s*TJ|\((.*?)\)\s*Tj", decoded_text, flags=re.S):
             raw_seg = block[0] if block[0] else block[1]
             if block[0]:
@@ -672,8 +670,7 @@ def _extract_text_from_pdf_bytes(raw_bytes: bytes) -> str:
             text_stream = decompressed.decode("latin-1", errors="ignore")
             extracted_chunks.extend(_parse_pdf_content_stream(text_stream))
 
-    joined = re.sub(r"\s+", " ", " ".join(extracted_chunks)).strip()
-    return joined
+    return re.sub(r"\s+", " ", " ".join(extracted_chunks)).strip()
 
 
 def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 3500) -> str:
@@ -736,7 +733,6 @@ def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 350
         else:
             with open(path, "rb") as f:
                 raw = f.read(max_chars * 4)
-            # Only keep readable ASCII words if binary .doc, never raw control gibberish
             words = re.findall(r"[A-Za-z][A-Za-z0-9\.\,\-\+\#\/\@\(\)\:\;\s]{3,}", raw.decode("latin-1", errors="ignore"))
             cleaned = re.sub(r"\s+", " ", " ".join(words)).strip()
             return cleaned[:max_chars]
@@ -791,7 +787,6 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
     resume_file = job.get("resumeFile") or ""
     resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""), max_chars=4000)
 
-    # Guard against any raw PDF binary markers ever appearing in output
     if any(tok in resume_excerpt for tok in ("endobj", "/FlateDecode", "/MediaBox", "ASCII85Decode", "endstream")):
         resume_excerpt = ""
 
@@ -2094,7 +2089,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <!-- Dark Button Bar to Open User Profile & Resume Data Entry Modal -->
   <section class="profile-launcher-bar">
-    <button type="button" class="btn-profile-dark" id="openProfileModalBtn" title="Open pop-up form to enter your personal profile details and upload resumes or a resume folder">
+    <button type="button" class="btn-profile-dark" id="openProfileModalBtn" title="Open pop-up form to enter your personal profile details and upload resume files">
       &#9881;&#65039; User Profile &amp; Resume Data Entry
     </button>
     <div class="profile-summary-strip" id="profileSummaryStrip">
@@ -2235,16 +2230,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     <div class="upload-zone">
       <div class="field-wrap">
-        <label>Upload Resume Files or Resume Folder Directly (.pdf, .doc, .docx, .txt)</label>
+        <label>Upload Resume File(s) Directly (.pdf, .doc, .docx, .txt)</label>
       </div>
       <div class="upload-btn-row">
         <input type="file" id="directResumeFilesInput" multiple accept=".pdf,.doc,.docx,.txt" style="display:none;" />
-        <input type="file" id="directResumeFolderInput" webkitdirectory directory multiple style="display:none;" />
         <button type="button" class="btn btn-blue" id="pickResumeFilesBtn" title="Select and upload one or more resume files directly from your device">
           &#128196; Upload Resume File(s)
-        </button>
-        <button type="button" class="btn btn-outline" id="pickResumeFolderBtn" title="Select an entire folder of resumes from your computer to upload">
-          &#128193; Upload Resume Folder
         </button>
       </div>
       <div class="meta-line" style="margin-top:8px; margin-bottom:0;">
@@ -2620,10 +2611,6 @@ document.getElementById("pickResumeFilesBtn").addEventListener("click", () => {
   document.getElementById("directResumeFilesInput").click();
 });
 
-document.getElementById("pickResumeFolderBtn").addEventListener("click", () => {
-  document.getElementById("directResumeFolderInput").click();
-});
-
 async function uploadSelectedResumeFiles(fileList) {
   const allowedExt = [".pdf", ".doc", ".docx", ".txt"];
   const validFiles = Array.from(fileList || []).filter(f => {
@@ -2667,11 +2654,6 @@ async function uploadSelectedResumeFiles(fileList) {
 }
 
 document.getElementById("directResumeFilesInput").addEventListener("change", async (e) => {
-  await uploadSelectedResumeFiles(e.target.files);
-  e.target.value = "";
-});
-
-document.getElementById("directResumeFolderInput").addEventListener("change", async (e) => {
   await uploadSelectedResumeFiles(e.target.files);
   e.target.value = "";
 });
