@@ -1,3 +1,4 @@
+import base64
 import csv
 import email
 import html
@@ -102,7 +103,7 @@ DEFAULT_USER_CONFIG = {
     "email": "",
     "phone": "",
     "linkedin": "",
-    "full_location": "India (Remote)",
+    "full_location": "",
     "resumes_dir": "",
 }
 
@@ -156,8 +157,8 @@ OFFLINE_HTML = """<!doctype html>
     <h1>You are currently offline</h1>
     <p>JobHunter AI couldn't reach the network. Reconnect to fetch live boards or check inbox replies, or return to your workspace.</p>
     <div class="actions">
-      <button type="button" onclick="location.reload()">Try Again</button>
-      <a class="secondary" href="/">Home</a>
+      <button type="button" title="Reload the page and retry network connection" onclick="location.reload()">Try Again</button>
+      <a class="secondary" title="Return to JobHunter AI Home" href="/">Home</a>
     </div>
   </div>
 </body>
@@ -192,9 +193,9 @@ PRIVACY_HTML = """<!doctype html>
     <h2>1. Information Handled</h2>
     <ul>
       <li><strong>Profile &amp; Auto-Fill Data:</strong> Name, email, phone, LinkedIn URL, location, and auto-fill snippets you configure for job applications.</li>
-      <li><strong>Resumes &amp; Tracker Records:</strong> Resumes in your configured folder, application history, saved auto-fill sites, and tracker logs.</li>
+      <li><strong>Resumes &amp; Tracker Records:</strong> Resumes in your configured or uploaded folder, application history, saved auto-fill sites, and tracker logs.</li>
       <li><strong>Optional Inbox Reply Alerts:</strong> When environment credentials are configured for inbox checks, message headers are inspected to match replies against tracked companies and roles.</li>
-      <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate interview prep and mock tests.</li>
+      <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate tailored ATS resumes, interview prep, and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
     <p>JobHunter AI links out to job boards and career sites (including Naukri, LinkedIn, Indeed, Foundit, Wellfound, Instahyre, Internshala, Glassdoor, We Work Remotely, and Cutshort / IIMJobs). Submitting applications on external portals is governed by each portal's privacy policy. Interested users can reach out via email (<strong>becalm4now@gmail.com</strong>) for Pro access and payment details.</p>
@@ -207,8 +208,17 @@ PRIVACY_HTML = """<!doctype html>
 """
 
 
+def get_effective_resumes_dir(resumes_dir: str) -> str:
+    clean_dir = (resumes_dir or "").strip()
+    if clean_dir:
+        return clean_dir
+    os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
+    return DEFAULT_RESUMES_DIR
+
+
 def load_user_config() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     cfg = dict(DEFAULT_USER_CONFIG)
     if os.path.exists(CONFIG_FILE):
         try:
@@ -241,6 +251,8 @@ def save_user_config(cfg: dict) -> dict:
             os.makedirs(resumes_dir, exist_ok=True)
         except Exception:
             pass
+    else:
+        os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump(clean_cfg, f, indent=2)
     return clean_cfg
@@ -258,9 +270,9 @@ HEADERS = {
 # ==========================================
 # 2. SCORING & ELIGIBILITY CONFIGURATION
 # ==========================================
-MIN_COMPOSITE_SCORE = 75.0
-MIN_MUST_HAVE_SKILLS = 1
-MIN_TOTAL_SKILLS = 3
+MIN_COMPOSITE_SCORE = 25.0
+MIN_MUST_HAVE_SKILLS = 0
+MIN_TOTAL_SKILLS = 1
 
 INDIA_TERMS = [
     "india", "hyderabad", "bengaluru", "bangalore", "mumbai", "pune",
@@ -572,31 +584,43 @@ def save_custom_sites(sites: list[dict]) -> None:
 
 
 def list_user_resumes(resumes_dir: str) -> list[str]:
-    clean_dir = (resumes_dir or "").strip()
-    if not clean_dir or not os.path.isdir(clean_dir):
-        return []
-    try:
-        return sorted(
-            f for f in os.listdir(clean_dir)
-            if os.path.isfile(os.path.join(clean_dir, f)) and f.lower().endswith((".pdf", ".doc", ".docx", ".txt"))
-        )
-    except Exception:
-        return []
+    found = set()
+    dirs_to_check = []
+    if (resumes_dir or "").strip():
+        dirs_to_check.append((resumes_dir or "").strip())
+    dirs_to_check.append(DEFAULT_RESUMES_DIR)
+
+    for d in dirs_to_check:
+        if not d or not os.path.isdir(d):
+            continue
+        try:
+            for f in os.listdir(d):
+                if os.path.isfile(os.path.join(d, f)) and f.lower().endswith((".pdf", ".doc", ".docx", ".txt")):
+                    found.add(f)
+        except Exception:
+            continue
+    return sorted(found)
 
 
 def resolve_resume_path(resume_file: str, resumes_dir: str) -> str:
     clean_file = os.path.basename((resume_file or "").strip())
-    clean_dir = (resumes_dir or "").strip()
-    if not clean_file or not clean_dir:
+    if not clean_file:
         return ""
-    candidate = os.path.join(clean_dir, clean_file)
-    if os.path.isfile(candidate):
-        return candidate
+    for directory in (resumes_dir, DEFAULT_RESUMES_DIR):
+        clean_dir = (directory or "").strip()
+        if clean_dir:
+            candidate = os.path.join(clean_dir, clean_file)
+            if os.path.isfile(candidate):
+                return candidate
     return ""
 
 
-def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 2500) -> str:
+def read_resume_excerpt(resume_file: str, resumes_dir: str, max_chars: int = 3500) -> str:
     path = resolve_resume_path(resume_file, resumes_dir)
+    if not path or not os.path.isfile(path):
+        available = list_user_resumes(resumes_dir)
+        if available:
+            path = resolve_resume_path(available[0], resumes_dir)
     if not path or not os.path.isfile(path):
         return f"Resume filename: {resume_file or 'Not uploaded yet'}"
     ext = os.path.splitext(path)[1].lower()
@@ -664,6 +688,74 @@ def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None
     return "\n".join(bullets[:max_bullets])
 
 
+def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
+    title = job.get("title", "Target Role")
+    company = job.get("company", "Target Company")
+    score = job.get("score", 0)
+    jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
+    resume_file = job.get("resumeFile") or ""
+    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""), max_chars=4000)
+
+    u_name = (user_cfg.get("name") or "CANDIDATE NAME").strip()
+    u_email = (user_cfg.get("email") or "").strip()
+    u_phone = (user_cfg.get("phone") or "").strip()
+    u_linkedin = (user_cfg.get("linkedin") or "").strip()
+    u_loc = (user_cfg.get("full_location") or "").strip()
+    contact_line = " | ".join([p for p in (u_loc, u_phone, u_email, u_linkedin) if p])
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if genai and api_key:
+        try:
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"You are an expert ATS Resume Writer. The candidate's current resume scored {score}% against the Job Description below.\n"
+                f"Rewrite and tailor the candidate's resume to maximize ATS keyword alignment and relevance for '{title}' at '{company}', "
+                f"while staying 100% truthful to the candidate's uploaded resume facts.\n"
+                f"Use clean, single-column ATS-friendly plain text sections: HEADER, TARGET ROLE SUMMARY, CORE ATS KEYWORDS & SKILLS, "
+                f"PROFESSIONAL EXPERIENCE & KEY ACHIEVEMENTS, and EDUCATION / CERTIFICATIONS.\n\n"
+                f"CANDIDATE CONTACT:\n{u_name}\n{contact_line}\n\n"
+                f"JOB DESCRIPTION ({title} @ {company}):\n{jd_text[:3500]}\n\n"
+                f"UPLOADED RESUME CONTENT ({resume_file or 'Base Resume'}):\n{resume_excerpt[:3500]}"
+            )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            if resp and resp.text:
+                return resp.text.strip()
+        except Exception:
+            pass
+
+    jd_words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9\+\#\-]{2,22}\b", f"{title} {jd_text}".lower())
+    stop_words = {
+        "the", "and", "for", "with", "that", "this", "from", "will", "have", "are",
+        "you", "your", "our", "role", "work", "team", "experience", "skills", "ability",
+        "including", "years", "working", "strong", "knowledge", "using", "support",
+    }
+    freq: dict[str, int] = {}
+    for w in jd_words:
+        if w not in stop_words:
+            freq[w] = freq.get(w, 0) + 1
+    top_jd_keywords = [k.upper() if len(k) <= 3 else k.title() for k, _ in sorted(freq.items(), key=lambda x: x[1], reverse=True)[:16]]
+    keywords_line = ", ".join(top_jd_keywords) if top_jd_keywords else "Data Analysis, Operations, Reporting, Stakeholder Management"
+    jd_bullets = summarize_jd_bullets(jd_text, job.get("matchedSkills"), max_bullets=5)
+
+    return (
+        f"{u_name.upper()}\n"
+        f"{contact_line}\n"
+        f"{'=' * 68}\n\n"
+        f"TARGET ROLE: {title} ({company})\n"
+        f"Base Resume Referenced: {resume_file or 'Uploaded Resume'} (Original ATS Match: {score}%)\n\n"
+        f"PROFESSIONAL SUMMARY (ATS-TAILORED)\n"
+        f"Results-driven professional targeting the {title} opportunity at {company}. "
+        f"Proven track record aligning analytical execution, structured problem-solving, and cross-functional delivery "
+        f"with core role priorities including {keywords_line}.\n\n"
+        f"CORE ATS KEYWORDS & COMPETENCIES\n"
+        f"{keywords_line}\n\n"
+        f"TARGETED ALIGNMENT HIGHLIGHTS FOR {company.upper()}\n"
+        f"{jd_bullets}\n\n"
+        f"EXPERIENCE & BACKGROUND (FROM UPLOADED RESUME)\n"
+        f"{resume_excerpt[:2400]}\n"
+    )
+
+
 def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
     title = job.get("title", "Target Role")
     company = job.get("company", "Target Company")
@@ -728,7 +820,7 @@ def update_excel_tracker(jobs: list[dict], resumes_dir: str) -> str:
     os.makedirs(DATA_DIR, exist_ok=True)
     headers = [
         "Status", "Applied Timestamp", "Company", "Role Title", "Platform",
-        "Location", "Eligibility", "Composite Score", "Resume Link",
+        "Location", "Eligibility", "ATS Score", "Resume Link",
         "Previously Filed Site", "Key JD Highlights (Bullets)", "JD Link",
     ]
     rows = []
@@ -928,8 +1020,8 @@ def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
                         "date": date_str[:25],
                     })
         mail.logout()
-    except Exception as e:
-        print(f"  [!] Email alert check warning: {e}")
+    except Exception:
+        pass
 
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(EMAIL_ALERTS_FILE, "w", encoding="utf-8") as f:
@@ -1275,7 +1367,7 @@ def from_workday() -> list[dict]:
 
 
 # ==========================================
-# 7. SCORING, AUTOMATIC RESUME MATCHING & CUSTOM SCRAPER
+# 7. ATS ACCEPTANCE SCORING, RESUME MATCHING & CUSTOM SCRAPER
 # ==========================================
 def _has_word(text: str, terms: list[str]) -> bool:
     for term in terms:
@@ -1328,6 +1420,34 @@ def match_best_resume_from_folder(combined_text: str, resumes_dir: str) -> str:
             best_score = score
             best_file = fname
     return best_file
+
+
+def compute_resume_ats_score(job: dict, matched_must: list[str], matched_bonus: list[str], resume_file: str, resumes_dir: str) -> tuple[float, float, float, float]:
+    """Calculates ATS screening acceptance level (%) based on uploaded resume content + JD alignment."""
+    title_lower = (job.get("title") or "").lower()
+    desc_lower = (job.get("description") or "").lower()
+    jd_full = f"{title_lower} {desc_lower}"
+
+    title_score = 30.0 if any(_has_word(title_lower, [kw]) for kw in TARGET_TITLES) else 15.0
+    raw_skill_points = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
+    skill_score = round(min(40.0, (raw_skill_points / 9.0) * 40.0), 1)
+
+    resume_overlap_score = 0.0
+    if resume_file:
+        res_text = read_resume_excerpt(resume_file, resumes_dir, max_chars=3000).lower()
+        jd_tokens = {
+            w for w in re.findall(r"\b[a-z][a-z0-9\+\#]{2,20}\b", jd_full)
+            if w not in {"the", "and", "for", "with", "that", "this", "from", "will", "have", "are", "you", "your", "our", "role", "work", "team"}
+        }
+        if jd_tokens and res_text and not res_text.startswith("resume filename:"):
+            hits = sum(1 for tok in jd_tokens if tok in res_text)
+            ratio = min(1.0, hits / max(8, min(len(jd_tokens), 35)))
+            resume_overlap_score = round(ratio * 30.0, 1)
+        else:
+            resume_overlap_score = 12.0
+
+    composite = round(min(100.0, title_score + skill_score + resume_overlap_score), 1)
+    return composite, title_score, skill_score, resume_overlap_score
 
 
 def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict) -> tuple[str, str]:
@@ -1393,13 +1513,11 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
         title_hits = sum(1 for kw in TARGET_TITLES if _has_word(title_lower, [kw]))
         if title_hits == 0:
             return None
-        title_score = 35.0
     else:
         if not is_ok and _has_word(f"{(job.get('location') or '').lower()} {title_lower}", NON_INDIA_LOCATIONS):
             return None
         reason = reason if is_ok else ("India/APAC eligible" if _has_word(full_text, INDIA_TERMS) else "International / Global")
         opp_bonus = opp_bonus if is_ok else 5
-        title_score = 35.0 if any(kw in title_lower for kw in TARGET_TITLES) else 25.0
 
     matched_must = [kw for kw in MUST_HAVE_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
     matched_bonus = [kw for kw in BONUS_SKILLS if re.search(rf"\b{re.escape(kw)}\b", full_text)]
@@ -1408,22 +1526,15 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
         if len(matched_must) < MIN_MUST_HAVE_SKILLS or (len(matched_must) + len(matched_bonus)) < MIN_TOTAL_SKILLS:
             return None
 
-    raw_skill_points = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
-    skill_score = round(min(45.0, (raw_skill_points / 9.0) * 45.0), 1)
-    if is_custom and skill_score < 20.0:
-        skill_score = 20.0
+    all_matched = matched_must + matched_bonus
+    resume_file, cover_note = select_resume_and_note(job, all_matched, user_cfg)
+    composite_score, title_score, skill_score, resume_overlap_score = compute_resume_ats_score(
+        job, matched_must, matched_bonus, resume_file, user_cfg.get("resumes_dir", "")
+    )
 
-    seniority_hits = sum(1 for kw in SENIORITY_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", full_text))
-    seniority_score = round(min(20.0, (seniority_hits / 2.0) * 20.0), 1)
-    if is_custom and seniority_score < 10.0:
-        seniority_score = 10.0
-
-    composite_score = round(title_score + skill_score + seniority_score, 1)
     if not is_custom and composite_score < MIN_COMPOSITE_SCORE:
         return None
 
-    all_matched = matched_must + matched_bonus
-    resume_file, cover_note = select_resume_and_note(job, all_matched, user_cfg)
     skills_chips = [{"name": s, "starred": True} for s in matched_must] + [
         {"name": s, "starred": False} for s in matched_bonus
     ]
@@ -1444,9 +1555,9 @@ def format_job_for_ui(job: dict, user_cfg: dict, is_custom: bool = False, custom
         "description": description,
         "score": composite_score,
         "opportunityRank": round(composite_score + opp_bonus + (len(matched_must) * 1.5), 1),
-        "skillsScore": f"{skill_score}/45",
-        "titleScore": f"{title_score}/35",
-        "seniorityScore": f"{seniority_score}/20",
+        "skillsScore": f"{skill_score}/40",
+        "titleScore": f"{title_score}/30",
+        "seniorityScore": f"{resume_overlap_score}/30",
         "matchedSkills": skills_chips,
         "resumeFile": resume_file,
         "coverNote": cover_note,
@@ -1551,19 +1662,10 @@ APP_STATE = {
     "pro_contact_email": PRO_CONTACT_EMAIL,
     "jobs": [],
     "email_alerts": [],
-    "logs": [],
     "fetching_boards": False,
 }
 USER_CONFIG_INTERNAL = dict(INITIAL_CFG)
 STATE_LOCK = threading.Lock()
-
-
-def add_log(msg: str) -> None:
-    stamp = datetime.now().strftime("%H:%M:%S")
-    with STATE_LOCK:
-        APP_STATE["logs"].append(f"[{stamp}] {msg}")
-        if len(APP_STATE["logs"]) > 100:
-            APP_STATE["logs"] = APP_STATE["logs"][-100:]
 
 
 def sync_filed_flags_locked() -> None:
@@ -1577,10 +1679,19 @@ def refresh_job_resumes_and_notes_locked() -> None:
     cfg = dict(USER_CONFIG_INTERNAL)
     APP_STATE["available_resumes"] = list_user_resumes(cfg["resumes_dir"])
     for j in APP_STATE["jobs"]:
-        skills = [s["name"] for s in j.get("matchedSkills", [])]
+        matched_must = [s["name"] for s in j.get("matchedSkills", []) if s.get("starred")]
+        matched_bonus = [s["name"] for s in j.get("matchedSkills", []) if not s.get("starred")]
+        skills = matched_must + matched_bonus
         res_file, note = select_resume_and_note(j, skills, cfg)
         j["resumeFile"] = res_file
         j["coverNote"] = note
+        comp, t_sc, s_sc, r_sc = compute_resume_ats_score(
+            j, matched_must, matched_bonus, res_file, cfg.get("resumes_dir", "")
+        )
+        j["score"] = comp
+        j["titleScore"] = f"{t_sc}/30"
+        j["skillsScore"] = f"{s_sc}/40"
+        j["seniorityScore"] = f"{r_sc}/30"
 
 
 def fetch_all_14_boards_worker() -> None:
@@ -1591,7 +1702,6 @@ def fetch_all_14_boards_worker() -> None:
         cfg_snapshot = dict(USER_CONFIG_INTERNAL)
 
     try:
-        add_log("Fetching all 14 free boards in parallel...")
         previously_applied = load_applied_history()
         filed_sites = load_filed_sites()
 
@@ -1616,17 +1726,14 @@ def fetch_all_14_boards_worker() -> None:
         with ThreadPoolExecutor(max_workers=8) as pool:
             future_map = {pool.submit(fn): name for name, fn in fetchers}
             for fut in as_completed(future_map):
-                name = future_map[fut]
                 try:
                     items = fut.result()
-                    add_log(f"  - {name}: {len(items)} listings")
                     all_raw.extend(items)
-                except Exception as e:
-                    add_log(f"  [!] {name} error: {e}")
+                except Exception:
+                    pass
 
         seen = set()
         formatted_list = []
-        skipped_already_applied = 0
         for raw_job in all_raw:
             t = raw_job.get("title", "")
             c = raw_job.get("company", "")
@@ -1640,7 +1747,6 @@ def fetch_all_14_boards_worker() -> None:
                 normalize_job_id(t, c, u) in previously_applied
                 or normalize_job_id(t, c, "") in previously_applied
             ):
-                skipped_already_applied += 1
                 continue
 
             item = format_job_for_ui(raw_job, cfg_snapshot, is_custom=False)
@@ -1658,11 +1764,6 @@ def fetch_all_14_boards_worker() -> None:
             sync_filed_flags_locked()
             update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
 
-        add_log(
-            f"Loaded {len(formatted_list)} unapplied 75%+ jobs "
-            f"(hid {skipped_already_applied} previously applied) & synced Excel."
-        )
-
         with STATE_LOCK:
             jobs_snapshot = list(APP_STATE["jobs"])
             cfg_now = dict(USER_CONFIG_INTERNAL)
@@ -1670,11 +1771,6 @@ def fetch_all_14_boards_worker() -> None:
         if alerts:
             with STATE_LOCK:
                 APP_STATE["email_alerts"] = alerts
-            for a in alerts:
-                add_log(
-                    f"ALERT: Reply from {a['company']} ({a.get('role_title') or a['subject']}) | "
-                    f"Resume: {a.get('resume_file') or 'N/A'} | JD: {a.get('jd_url') or 'N/A'}"
-                )
     finally:
         with STATE_LOCK:
             APP_STATE["fetching_boards"] = False
@@ -1734,6 +1830,20 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .privacy-link { color: #0f172a; font-size: 0.78rem; font-weight: 600; text-decoration: none; background: #fff; border: 1px solid #cbd5e1; padding: 5px 10px; border-radius: 8px; }
     .privacy-link:hover { background: #f8fafc; }
 
+    .profile-launcher-bar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: #0f172a; color: #f8fafc; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+    }
+    .profile-summary-strip { font-size: 0.81rem; color: #cbd5e1; }
+    .profile-summary-strip strong { color: #ffffff; }
+    .btn-profile-dark {
+      background: #1e293b; color: #ffffff; border: 1px solid #475569; padding: 9px 15px;
+      border-radius: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 7px; transition: 0.15s;
+    }
+    .btn-profile-dark:hover { background: #334155; border-color: #38bdf8; }
+
     .alert-banner { display: none; background: #fef2f2; border: 2px solid #ef4444; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; color: #7f1d1d; }
     .alert-banner.visible { display: block; }
     .alert-banner h3 { font-size: 0.95rem; font-weight: 800; margin-bottom: 6px; color: #b91c1c; }
@@ -1747,12 +1857,12 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
     .card { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); margin-bottom: 14px; }
     .card h2 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #0f172a; }
-    .grid-panels { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; margin-bottom: 14px; }
+    .grid-panels { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 14px; margin-bottom: 14px; }
     .grid-panels .card { margin-bottom: 0; }
     @media (max-width: 860px) { .grid-panels { grid-template-columns: 1fr; } }
 
-    .profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-bottom: 8px; }
-    .field-wrap { display: flex; flex-direction: column; gap: 3px; }
+    .profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 10px; }
+    .field-wrap { display: flex; flex-direction: column; gap: 4px; }
     .field-wrap label { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; }
     .meta-line { font-size: 0.8rem; color: #334155; margin-bottom: 5px; }
     .meta-line strong { color: #0f172a; }
@@ -1761,6 +1871,10 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     input[type="text"], input[type="url"], input[type="email"], select {
       padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.83rem; background: #fff; outline: none; flex: 1; min-width: 140px;
     }
+    .upload-zone {
+      border: 1px dashed #94a3b8; background: #f8fafc; border-radius: 8px; padding: 10px 12px; margin-top: 8px;
+    }
+    .upload-btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; align-items: center; }
     .btn { border: none; padding: 8px 13px; border-radius: 6px; font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: 0.15s; white-space: nowrap; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-blue { background: var(--primary-blue); color: #fff; }
@@ -1770,9 +1884,17 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-dark { background: #0f172a; color: #fff; }
     .btn-dark:hover { background: #1e293b; }
     .btn-amber { background: var(--amber-btn); color: #fff; }
+    .btn-amber:hover { background: #b45309; }
+    .btn-indigo { background: #4338ca; color: #fff; }
+    .btn-indigo:hover { background: #3730a3; }
+    .btn-emerald { background: #047857; color: #fff; }
+    .btn-emerald:hover { background: #065f46; }
     .btn-outline { background: #fff; color: var(--text-main); border: 1px solid #cbd5e1; }
     .btn-outline:hover { background: #f8fafc; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+    .btn-col { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+    .pro-tools-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    @media (max-width: 520px) { .pro-tools-grid { grid-template-columns: 1fr; } }
 
     .pro-badge { background: #fef08a; color: #854d0e; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 999px; letter-spacing: 0.4px; }
     .portal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -1787,7 +1909,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .site-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 3px 9px; border-radius: 999px; color: #1e293b; }
     .site-chip button { background: #ef4444; color: #fff; border: none; border-radius: 50%; width: 16px; height: 16px; font-size: 0.7rem; line-height: 1; cursor: pointer; font-weight: 700; }
 
-    .log-box { background: #0f172a; color: #38bdf8; font-family: monospace; font-size: 0.75rem; padding: 10px; border-radius: 6px; height: 122px; overflow-y: auto; }
     .filter-bar { background: var(--bg-card); border: 1px solid var(--border-light); border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .status-pill { background: #f1f5f9; color: #334155; font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; }
 
@@ -1805,22 +1926,25 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .badge-filed { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 5px; margin-bottom: 4px; }
 
     .score-big { font-size: 1.15rem; font-weight: 800; color: #15803d; }
-    .progress-bar { width: 92px; height: 6px; background: #e2e8f0; border-radius: 999px; margin-top: 6px; overflow: hidden; }
+    .score-big.low { color: #b91c1c; }
+    .score-sub { font-size: 0.7rem; color: var(--text-muted); margin-top: 2px; }
+    .progress-bar { width: 96px; height: 6px; background: #e2e8f0; border-radius: 999px; margin-top: 5px; overflow: hidden; }
     .progress-fill { height: 100%; background: #16a34a; }
+    .progress-fill.low { background: #ef4444; }
+    .btn-ats-tailor {
+      margin-top: 7px; background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5;
+      padding: 5px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px; transition: 0.15s;
+    }
+    .btn-ats-tailor:hover { background: #fee2e2; border-color: #ef4444; }
+
     .skill-chip { display: inline-block; font-size: 0.73rem; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; margin: 2px; }
     .skill-chip.star { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 
-    .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 245px; }
+    .actions-stack { display: flex; flex-direction: column; gap: 6px; min-width: 235px; }
     .btn-resume { background: var(--teal-resume); color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; text-align: left; transition: background 0.15s; }
     .btn-resume:hover { background: var(--teal-resume-hover); }
     .btn-resume.missing { background: #64748b; }
-    .prep-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .btn-mini { padding: 5px 8px; border-radius: 6px; font-size: 0.73rem; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; display: inline-flex; align-items: center; gap: 4px; }
-    .btn-mini:hover { background: #f1f5f9; }
-    .btn-mini.indigo { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
-    .btn-mini.indigo:hover { background: #e0e7ff; }
-    .btn-mini.emerald { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
-    .btn-mini.emerald:hover { background: #d1fae5; }
     .action-row { display: flex; gap: 6px; }
     .btn-apply { flex: 2; background: var(--primary-blue); color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-size: 0.83rem; font-weight: 700; cursor: pointer; transition: background 0.2s; }
     .btn-apply:hover { background: var(--primary-blue-hover); }
@@ -1828,9 +1952,11 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .btn-apply.applied:hover { background: var(--applied-green-hover); }
     .btn-autofill-prompt { background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; padding: 5px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer; text-align: left; }
 
-    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.6); align-items: center; justify-content: center; padding: 16px; z-index: 50; }
     .modal-backdrop.open { display: flex; }
-    .modal-box { background: #fff; border-radius: 10px; max-width: 620px; width: 100%; padding: 18px; }
+    .modal-box { background: #fff; border-radius: 12px; max-width: 680px; width: 100%; padding: 20px; max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 25px rgba(15,23,42,0.25); }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border-light); padding-bottom: 8px; }
+    .modal-header h3 { font-size: 1.02rem; font-weight: 800; color: #0f172a; }
     .modal-box pre { background: #f8fafc; border: 1px solid var(--border-light); padding: 12px; border-radius: 6px; white-space: pre-wrap; font-size: 0.82rem; margin: 10px 0; max-height: 360px; overflow-y: auto; }
     .pro-contact-box { background: #f0f9ff; border: 1px solid #bae6fd; color: #0c4a6e; border-radius: 8px; padding: 10px 12px; font-size: 0.83rem; margin: 10px 0 14px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 60; }
@@ -1850,45 +1976,18 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="header-meta">
-      <div class="lan-badge">Live URL: __MOBILE_URL__</div>
-      <a class="privacy-link" href="/privacy">Privacy Policy</a>
+      <div class="lan-badge" title="Current live web or LAN address for accessing this app from PC or mobile">Live URL: __MOBILE_URL__</div>
+      <a class="privacy-link" href="/privacy" title="Read the JobHunter AI Privacy Policy">Privacy Policy</a>
     </div>
   </header>
 
-  <!-- User Profile & Resumes Folder Settings -->
-  <section class="card">
-    <h2>&#9881;&#65039; User Profile &amp; Resumes Folder Settings</h2>
-    <div class="profile-grid">
-      <div class="field-wrap">
-        <label>Full Name</label>
-        <input type="text" id="cfgName" placeholder="Your Full Name" />
-      </div>
-      <div class="field-wrap">
-        <label>Email Address (for Cover Note &amp; Reply Alerts)</label>
-        <input type="email" id="cfgEmail" placeholder="you@gmail.com" />
-      </div>
-      <div class="field-wrap">
-        <label>Phone Number</label>
-        <input type="text" id="cfgPhone" placeholder="+91 9876543210" />
-      </div>
-      <div class="field-wrap">
-        <label>LinkedIn URL</label>
-        <input type="url" id="cfgLinkedin" placeholder="https://linkedin.com/in/yourprofile" />
-      </div>
-      <div class="field-wrap">
-        <label>Location</label>
-        <input type="text" id="cfgLocation" placeholder="City, Country" />
-      </div>
-    </div>
-    <div class="field-wrap">
-      <label>Resumes Folder Path (Optional — enables automatic resume filename matching &amp; links)</label>
-      <div class="input-group" style="margin-bottom:0;">
-        <input type="text" id="cfgResumesDir" placeholder="Enter custom resumes folder path (optional)" />
-        <button class="btn btn-green" id="saveConfigBtn">&#128190; Save Profile &amp; Resumes Folder</button>
-      </div>
-    </div>
-    <div class="meta-line" style="margin-top:6px; margin-bottom:0;">
-      <strong>Detected Resumes in Folder:</strong> <span id="detectedResumesText">None yet</span>
+  <!-- Dark Button Bar to Open User Profile & Resume Data Entry Modal -->
+  <section class="profile-launcher-bar">
+    <button type="button" class="btn-profile-dark" id="openProfileModalBtn" title="Open pop-up form to enter your personal profile details and upload resumes or a resume folder">
+      &#9881;&#65039; User Profile &amp; Resume Data Entry
+    </button>
+    <div class="profile-summary-strip" id="profileSummaryStrip">
+      <strong>Profile:</strong> Not configured yet &bull; <strong>Resumes:</strong> None uploaded
     </div>
   </section>
 
@@ -1899,64 +1998,78 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 
   <div class="grid-panels">
-    <!-- Left Card: Custom Site Scraper + Curated Portals + Saved Sites + Excel -->
+    <!-- Left Card: Custom Site Scraper + Top 10 Curated Portals -->
     <section class="card">
-      <h2>&#127760; Custom Site Scraper &amp; Job Portals</h2>
+      <h2>&#127760; Custom Site Scraper &amp; Top 10 Job Portals</h2>
       <div class="input-group">
-        <input type="url" id="customSiteUrl" placeholder="Paste any career page URL (e.g. https://jobs.ashbyhq.com/zapier)" />
-        <button class="btn btn-blue" id="addSiteBtn">Scrape &amp; Score</button>
+        <input type="url" id="customSiteUrl" title="Paste any company career page URL to scrape and score open roles" placeholder="Paste any career page URL (e.g. https://jobs.ashbyhq.com/zapier)" />
+        <button type="button" class="btn btn-blue" id="addSiteBtn" title="Scrape open jobs from the pasted career URL and compute ATS match scores">Scrape &amp; Score</button>
       </div>
       <div class="portal-toolbar">
-        <span class="meta-line" style="margin-bottom:0;"><strong>Tick Job Portals to Select:</strong></span>
-        <label class="select-all-lbl">
+        <span class="meta-line" style="margin-bottom:0;"><strong>Tick Job Portals to Select (Top 10):</strong></span>
+        <label class="select-all-lbl" title="Select or deselect all top 10 job portals">
           <input type="checkbox" id="selectAllPortals" /> Select All
         </label>
       </div>
       <div class="site-chips" id="portalLinks"></div>
       <div class="site-chips" id="siteChips"></div>
       <div class="meta-line"><strong>Previously Filed Sites Saved:</strong> <span id="filedSitesCount">0</span> site(s) ready for repeat auto-fill</div>
-      <div class="meta-line"><strong>Excel Tracker:</strong> <code>applied_jobs_tracker.xlsx</code> (auto-updated on apply, bulleted JD + clickable JD Link &amp; Resume Link)</div>
       <div class="meta-line"><strong>Session Rule:</strong> Applied jobs turn green now and automatically clear when you close/reopen the browser.</div>
       <div class="field-wrap" style="margin-bottom:8px;">
         <label for="disciplineKeyword">Discipline / Role Keyword (Optional filter for fetched site roles)</label>
         <input
           type="text"
           id="disciplineKeyword"
+          title="Filter displayed roles by keyword such as Data Analyst, QA, Audit, Power BI, or Operations"
           placeholder="e.g. Data Analyst, QA, Audit, Power BI, Operations..."
         />
       </div>
       <div class="btn-row">
-        <button class="btn btn-blue" id="fetchSelectedPortalsBtn">Fetch Selected Sites</button>
-        <button class="btn btn-outline" id="fetchBoardsBtn">Fetch All 14 Boards</button>
-        <button class="btn btn-outline" id="viewFiledSitesBtn">Saved Auto-Fill Sites</button>
-        <button class="btn btn-amber" id="openExcelBtn">Open Excel Tracker <span class="pro-badge">PRO</span></button>
+        <button type="button" class="btn btn-blue" id="fetchSelectedPortalsBtn" title="Fetch and score job listings from all ticked portals above">Fetch Selected Sites</button>
       </div>
     </section>
 
-    <!-- Right Card: Live Activity Log & Email Reply Monitor -->
+    <!-- Right Card: Email Reply Monitor, PRO Prep Tools, Excel Tracker & Bookmarklet -->
     <section class="card">
-      <h2>&#128232; Live Feed &amp; Company Reply Monitor</h2>
-      <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
-        <button class="btn btn-dark" id="checkRepliesBtn">&#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span></button>
-        <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag to Chrome Bookmarks Bar for 1-click form fill">&#9889; Form Auto-Fill Bookmarklet</a>
+      <h2>&#128232; Reply Monitor, Prep Tools &amp; Tracker</h2>
+      <div class="btn-col">
+        <button type="button" class="btn btn-dark" id="checkRepliesBtn" title="Scan your Gmail inbox for replies from companies you applied to (PRO feature)">
+          &#128269; Check Company Email Replies Now <span class="pro-badge">PRO</span>
+        </button>
+        <div class="pro-tools-grid">
+          <button type="button" class="btn btn-outline" id="globalJdBtn" title="Inspect structured Job Description breakdown and key requirements (PRO feature)">
+            &#128196; JD <span class="pro-badge">PRO</span>
+          </button>
+          <button type="button" class="btn btn-indigo" id="globalInterviewPrepBtn" title="Generate tailored STAR-method interview prep questions from your resume and JD (PRO feature)">
+            &#127919; Interview Prep <span class="pro-badge">PRO</span>
+          </button>
+          <button type="button" class="btn btn-emerald" id="globalMockTestBtn" title="Generate a role-specific Mock Test with answer key to crack your interview (PRO feature)">
+            &#128221; Mock Test <span class="pro-badge">PRO</span>
+          </button>
+        </div>
+        <button type="button" class="btn btn-amber" id="openExcelBtn" title="Open or export your auto-synced Excel job application tracker with bulleted JDs and links (PRO feature)">
+          &#128202; Open Excel Tracker <span class="pro-badge">PRO</span>
+        </button>
+        <a class="btn btn-outline" id="bookmarkletLink" href="#" title="Drag this button to your browser bookmarks bar for 1-click profile auto-fill on external job forms">
+          &#9889; Form Auto-Fill Bookmarklet
+        </a>
       </div>
-      <div class="log-box" id="activityLogs"></div>
     </section>
   </div>
 
   <!-- Filter Bar -->
   <section class="filter-bar">
-    <input type="text" id="searchInput" placeholder="Filter title, company, skill..." />
-    <select id="regionFilter" style="max-width:230px;">
+    <input type="text" id="searchInput" title="Search jobs by title, company name, or matched skill" placeholder="Filter title, company, skill..." />
+    <select id="regionFilter" style="max-width:230px;" title="Filter job listings by location eligibility (All, India/APAC, or Global)">
       <option value="all">All Opportunities</option>
       <option value="india">India / APAC</option>
       <option value="global">International / Global</option>
     </select>
-    <label class="select-all-lbl" style="white-space:nowrap;">
+    <label class="select-all-lbl" style="white-space:nowrap;" title="Show only jobs you have not marked as Applied yet">
       <input type="checkbox" id="unappliedOnlyToggle" checked /> Unapplied Only
     </label>
-    <button type="button" class="btn btn-outline" id="resetFiltersBtn" style="padding:5px 10px; font-size:0.76rem;">Reset Filters</button>
-    <span class="status-pill" id="countPill">0 unapplied (0 total)</span>
+    <button type="button" class="btn btn-outline" id="resetFiltersBtn" style="padding:5px 10px; font-size:0.76rem;" title="Clear all search, region, and keyword filters">Reset Filters</button>
+    <span class="status-pill" id="countPill" title="Count of unapplied and currently displayed job opportunities">0 unapplied (0 total)</span>
   </section>
 
   <!-- Jobs Table -->
@@ -1965,7 +2078,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <thead>
         <tr>
           <th>Role &amp; Platform</th>
-          <th>Score</th>
+          <th>ATS Score</th>
           <th>Matched Skills</th>
           <th>Resume &amp; Actions</th>
         </tr>
@@ -1975,14 +2088,78 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </section>
 </div>
 
-<!-- Info Modal -->
+<!-- User Profile & Resume Data Entry Pop-up Modal -->
+<div class="modal-backdrop" id="profileModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3>&#9881;&#65039; User Profile &amp; Resume Data Entry</h3>
+      <button type="button" class="btn btn-outline" id="closeProfileModalTopBtn" style="padding:4px 9px;" title="Close profile settings pop-up">&times;</button>
+    </div>
+    <div class="profile-grid">
+      <div class="field-wrap">
+        <label>Full Name</label>
+        <input type="text" id="cfgName" title="Enter your full name for cover notes and form auto-fill" placeholder="Your Full Name" />
+      </div>
+      <div class="field-wrap">
+        <label>Email Address</label>
+        <input type="email" id="cfgEmail" title="Enter your email address for cover notes, auto-fill, and company reply alerts" placeholder="you@gmail.com" />
+      </div>
+      <div class="field-wrap">
+        <label>Phone Number</label>
+        <input type="text" id="cfgPhone" title="Enter your phone number for cover notes and form auto-fill" placeholder="+91 9876543210" />
+      </div>
+      <div class="field-wrap">
+        <label>LinkedIn URL</label>
+        <input type="url" id="cfgLinkedin" title="Enter your LinkedIn profile URL" placeholder="https://linkedin.com/in/yourprofile" />
+      </div>
+      <div class="field-wrap">
+        <label>Location</label>
+        <input type="text" id="cfgLocation" title="Enter your preferred city, state, or country (empty by default)" placeholder="" />
+      </div>
+      <div class="field-wrap">
+        <label>Resumes Folder Path (Optional)</label>
+        <input type="text" id="cfgResumesDir" title="Optional local folder path containing your resumes for automatic matching" placeholder="Optional local folder path" />
+      </div>
+    </div>
+
+    <div class="upload-zone">
+      <div class="field-wrap">
+        <label>Upload Resume Files or Resume Folder Directly (.pdf, .doc, .docx, .txt)</label>
+      </div>
+      <div class="upload-btn-row">
+        <input type="file" id="directResumeFilesInput" multiple accept=".pdf,.doc,.docx,.txt" style="display:none;" />
+        <input type="file" id="directResumeFolderInput" webkitdirectory directory multiple style="display:none;" />
+        <button type="button" class="btn btn-blue" id="pickResumeFilesBtn" title="Select and upload one or more resume files directly from your device">
+          &#128196; Upload Resume File(s)
+        </button>
+        <button type="button" class="btn btn-outline" id="pickResumeFolderBtn" title="Select an entire folder of resumes from your computer to upload">
+          &#128193; Upload Resume Folder
+        </button>
+      </div>
+      <div class="meta-line" style="margin-top:8px; margin-bottom:0;">
+        <strong>Available Resumes:</strong> <span id="detectedResumesText">None uploaded yet</span>
+      </div>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+      <button type="button" class="btn btn-outline" id="cancelProfileModalBtn" title="Close without saving changes">Cancel</button>
+      <button type="button" class="btn btn-green" id="saveConfigBtn" title="Save your profile details and refresh ATS resume matching scores">&#128190; Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Info / Tailored ATS Resume Modal -->
 <div class="modal-backdrop" id="infoModal">
   <div class="modal-box">
-    <h3 id="modalTitle">Details</h3>
+    <div class="modal-header">
+      <h3 id="modalTitle">Details</h3>
+      <button type="button" class="btn btn-outline" id="closeModalTopBtn" style="padding:4px 9px;" title="Close dialog">&times;</button>
+    </div>
     <pre id="modalBody"></pre>
-    <div style="display:flex;justify-content:flex-end;gap:8px;">
-      <button class="btn btn-outline" id="copyModalBtn">Copy</button>
-      <button class="btn btn-dark" id="closeModalBtn">Close</button>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-green" id="downloadModalBtn" style="display:none;" title="Download this tailored ATS resume as a text file">&#11015;&#65039; Download Resume</button>
+      <button type="button" class="btn btn-outline" id="copyModalBtn" title="Copy the text shown above to your clipboard">&#128203; Copy</button>
+      <button type="button" class="btn btn-dark" id="closeModalBtn" title="Close this window">Close</button>
     </div>
   </div>
 </div>
@@ -1994,14 +2171,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <p id="upgradeDesc" style="font-size:0.86rem; color:#334155; margin-top:8px;"></p>
     <div class="pro-contact-box">
       Interested in upgrading? Send an email to <strong id="proEmailDisplay">becalm4now@gmail.com</strong>
-      <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;">Copy Email</button>
+      <button type="button" class="btn btn-outline" id="copyProEmailBtn" style="padding:4px 9px; font-size:0.75rem; margin-left:8px;" title="Copy support email address to clipboard">Copy Email</button>
       <p style="margin-top:8px; font-size:0.81rem;">
         The payment UPI ID will be shared directly with interested parties who write in—once payment confirmation is received, the upgraded version of the app will be sent to you.
       </p>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-outline" id="closeUpgradeBtn">Close</button>
-      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20PRO%20Upgrade%20Inquiry">Send Email &#9993;</a>
+      <button type="button" class="btn btn-outline" id="closeUpgradeBtn" title="Close PRO upgrade dialog">Close</button>
+      <a class="btn btn-blue" id="proMailtoLink" href="mailto:becalm4now@gmail.com?subject=JobHunter%20AI%20PRO%20Upgrade%20Inquiry" title="Open your email client to inquire about PRO access">Send Email &#9993;</a>
     </div>
   </div>
 </div>
@@ -2018,13 +2195,13 @@ let state = {
   pro_contact_email: "becalm4now@gmail.com",
   filed_sites: {},
   email_alerts: [],
-  logs: [],
   fetching_boards: false
 };
 let selectedPortals = new Set();
 let portalsInitialized = false;
 let lastAlertCount = 0;
 let configHydrated = false;
+let currentModalDownloadFilename = "";
 
 window.addEventListener("pagehide", () => {
   try {
@@ -2068,6 +2245,15 @@ async function copyTextSafe(text) {
   } catch {
     return false;
   }
+}
+
+function openInfoModal(title, bodyText, downloadFilename = "") {
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalBody").textContent = bodyText;
+  currentModalDownloadFilename = downloadFilename;
+  const dlBtn = document.getElementById("downloadModalBtn");
+  dlBtn.style.display = downloadFilename ? "inline-flex" : "none";
+  document.getElementById("infoModal").classList.add("open");
 }
 
 function openUpgradeModal(featureLabel) {
@@ -2150,7 +2336,12 @@ function renderAll() {
   const resList = state.available_resumes || [];
   document.getElementById("detectedResumesText").textContent = resList.length
     ? resList.join(", ")
-    : "None set — optional folder for automatic resume matching";
+    : "None uploaded yet";
+
+  const profileLabel = cfg.name ? `${esc(cfg.name)}${cfg.email ? " (" + esc(cfg.email) + ")" : ""}` : "Not configured yet";
+  const resumeSummaryLabel = resList.length ? `${resList.length} file(s) ready` : "None uploaded";
+  document.getElementById("profileSummaryStrip").innerHTML =
+    `<strong>Profile:</strong> ${profileLabel} &bull; <strong>Resumes:</strong> ${resumeSummaryLabel}`;
 
   document.getElementById("filedSitesCount").textContent = Object.keys(state.filed_sites || {}).length;
 
@@ -2164,10 +2355,10 @@ function renderAll() {
   portalsEl.innerHTML = portals.map(p => {
     const checked = selectedPortals.has(p.url) ? "checked" : "";
     return `
-      <label class="portal-check-chip">
+      <label class="portal-check-chip" title="Tick to include ${esc(p.name)} when clicking Fetch Selected Sites">
         <input type="checkbox" class="portal-cb" value="${esc(p.url)}" data-name="${esc(p.name)}" ${checked} />
         <span>${esc(p.name)}</span>
-        <a class="portal-ext-link" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)}">&#8599;</a>
+        <a class="portal-ext-link" href="${esc(p.url)}" data-portal-url="${esc(p.url)}" target="_blank" rel="noopener" title="Open ${esc(p.name)} in a new browser tab">&#8599;</a>
       </label>
     `;
   }).join("");
@@ -2184,10 +2375,10 @@ function renderAll() {
     document.getElementById("emailAlertList").innerHTML = alerts.map(a => {
       const rolePart = a.role_title ? ` &mdash; <strong>Role:</strong> ${esc(a.role_title)}` : "";
       const jdLinkHtml = a.jd_url
-        ? `<a href="${esc(a.jd_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-jd-btn">&#128279; Open Specific JD</a>`
+        ? `<a href="${esc(a.jd_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-jd-btn" title="Open the original job description link">&#128279; Open Specific JD</a>`
         : "";
       const resLinkHtml = a.resume_url
-        ? `<a href="${esc(a.resume_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-res-btn">&#128196; Resume: ${esc(a.resume_file)}</a>`
+        ? `<a href="${esc(a.resume_url)}" target="_blank" rel="noopener" class="alert-link-btn alert-res-btn" title="Open the resume used for this application">&#128196; Resume: ${esc(a.resume_file)}</a>`
         : "";
       return `
         <div class="alert-item">
@@ -2212,17 +2403,9 @@ function renderAll() {
   chipsEl.innerHTML = (state.custom_sites || []).map(s => `
     <span class="site-chip">
       <span>${esc(s.url.replace(/^https?:\/\//, ""))} (${s.jobs_found})</span>
-      <button type="button" data-remove-site="${esc(s.url)}" title="Remove site and its scraped jobs">&times;</button>
+      <button type="button" data-remove-site="${esc(s.url)}" title="Remove this custom scraped site and its job listings">&times;</button>
     </span>
   `).join("");
-
-  const logBox = document.getElementById("activityLogs");
-  logBox.innerHTML = (state.logs || []).map(l => `<div>${esc(l)}</div>`).join("");
-  logBox.scrollTop = logBox.scrollHeight;
-
-  const fetchBtn = document.getElementById("fetchBoardsBtn");
-  fetchBtn.disabled = state.fetching_boards;
-  fetchBtn.textContent = state.fetching_boards ? "Fetching Boards..." : "Fetch All 14 Boards";
 
   const q = document.getElementById("searchInput").value.trim().toLowerCase();
   const reg = document.getElementById("regionFilter").value;
@@ -2244,6 +2427,8 @@ function renderAll() {
 
   const tbody = document.getElementById("jobsBody");
   tbody.innerHTML = filtered.map(j => {
+    const scoreVal = Number(j.score || 0);
+    const isLowAts = scoreVal < 50.0;
     const skillsHtml = (j.matchedSkills || []).map(s =>
       `<span class="skill-chip ${s.starred ? "star" : ""}">${s.starred ? "&#9733; " : ""}${esc(s.name)}</span>`
     ).join("");
@@ -2251,20 +2436,23 @@ function renderAll() {
       ? `<div><span class="badge-filed">&#9889; Site Filed Before (${esc(j.siteDomain)}) &mdash; Auto-Fill Ready</span></div>`
       : "";
     const autoFillPromptBtn = j.previouslyFiledSite
-      ? `<button class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
+      ? `<button type="button" class="btn-autofill-prompt" data-action="autofill-prompt" data-id="${esc(j.id)}" title="Copy your saved profile details and cover note for this previously filed site">&#128203; Auto-Fill Saved Profile &amp; Note</button>`
       : "";
     const resumeLabel = j.resumeFile ? `Resume Uploaded: ${esc(j.resumeFile)}` : "Resume Uploaded: None in Folder";
     const resumeBtnHtml = `
-      <button type="button" data-action="pro-resume" data-id="${esc(j.id)}" class="btn-resume ${j.resumeFile ? "" : "missing"}">
+      <button type="button" data-action="pro-resume" data-id="${esc(j.id)}" class="btn-resume ${j.resumeFile ? "" : "missing"}" title="View matched resume details or upgrade to PRO resume features">
         <span>&#128196; ${resumeLabel}</span>
         <span class="pro-badge">PRO</span>
       </button>
     `;
+    const tailorAtsBtnHtml = isLowAts
+      ? `<button type="button" class="btn-ats-tailor" data-action="tailor-ats" data-id="${esc(j.id)}" title="ATS match is below 50% — click to generate a tailored ATS-optimized resume from your uploaded resume and this JD">&#10024; Tailor ATS Resume (&lt;50% Match)</button>`
+      : "";
 
     return `
       <tr class="${j.applied ? "row-applied" : ""}">
         <td>
-          <a href="${esc(j.applyUrl)}" target="_blank" rel="noopener" class="role-title">${esc(j.title)}</a>
+          <a href="${esc(j.applyUrl)}" target="_blank" rel="noopener" class="role-title" title="Open the full job posting on ${esc(j.platform)}">${esc(j.title)}</a>
           <div class="meta">${esc(j.company)} &bull; ${esc(j.platform)}</div>
           <div>
             <span class="badge-loc">${esc(j.location)}</span>
@@ -2273,22 +2461,19 @@ function renderAll() {
           ${filedBadge}
         </td>
         <td>
-          <div class="score-big">${Number(j.score).toFixed(1)}%</div>
-          <div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, j.score)}%"></div></div>
+          <div class="score-big ${isLowAts ? "low" : ""}" title="ATS screening acceptance level calculated from your uploaded resume and this Job Description">${scoreVal.toFixed(1)}%</div>
+          <div class="score-sub">ATS Acceptance</div>
+          <div class="progress-bar"><div class="progress-fill ${isLowAts ? "low" : ""}" style="width:${Math.min(100, scoreVal)}%"></div></div>
+          ${tailorAtsBtnHtml}
         </td>
         <td>${skillsHtml}</td>
         <td>
           <div class="actions-stack">
             ${resumeBtnHtml}
-            <div class="prep-row">
-              <button type="button" class="btn-mini" data-action="jd" data-id="${esc(j.id)}">&#128196; JD <span class="pro-badge">PRO</span></button>
-              <button type="button" class="btn-mini indigo" data-action="interview-prep" data-id="${esc(j.id)}">&#127919; Interview Prep <span class="pro-badge">PRO</span></button>
-              <button type="button" class="btn-mini emerald" data-action="mock-test" data-id="${esc(j.id)}">&#128221; Mock Test to Crack <span class="pro-badge">PRO</span></button>
-            </div>
             ${autoFillPromptBtn}
             <div class="action-row">
-              <button type="button" class="btn btn-outline" data-action="note" data-id="${esc(j.id)}">Note</button>
-              <button type="button" class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}">
+              <button type="button" class="btn btn-outline" data-action="note" data-id="${esc(j.id)}" title="Preview and copy a tailored cover note for this role">Note</button>
+              <button type="button" class="btn-apply ${j.applied ? "applied" : ""}" data-action="apply" data-id="${esc(j.id)}" title="${j.applied ? "Click to undo Applied status" : "Copy cover note, open job application link, and mark this role as Applied"}">
                 ${j.applied ? "Applied ✓" : "Apply"}
               </button>
             </div>
@@ -2299,6 +2484,103 @@ function renderAll() {
   }).join("");
 }
 
+// Profile & Resume Data Entry Pop-up Modal Handlers
+document.getElementById("openProfileModalBtn").addEventListener("click", () => {
+  document.getElementById("profileModal").classList.add("open");
+});
+
+document.getElementById("closeProfileModalTopBtn").addEventListener("click", () => {
+  document.getElementById("profileModal").classList.remove("open");
+});
+
+document.getElementById("cancelProfileModalBtn").addEventListener("click", () => {
+  document.getElementById("profileModal").classList.remove("open");
+});
+
+document.getElementById("pickResumeFilesBtn").addEventListener("click", () => {
+  document.getElementById("directResumeFilesInput").click();
+});
+
+document.getElementById("pickResumeFolderBtn").addEventListener("click", () => {
+  document.getElementById("directResumeFolderInput").click();
+});
+
+async function uploadSelectedResumeFiles(fileList) {
+  const allowedExt = [".pdf", ".doc", ".docx", ".txt"];
+  const validFiles = Array.from(fileList || []).filter(f => {
+    const lower = f.name.toLowerCase();
+    return allowedExt.some(ext => lower.endsWith(ext));
+  });
+  if (!validFiles.length) {
+    showToast("Select .pdf, .doc, .docx, or .txt resume files.");
+    return;
+  }
+
+  const encodedFiles = [];
+  for (const file of validFiles) {
+    const buf = await file.arrayBuffer();
+    let binary = "";
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    encodedFiles.push({
+      name: file.name,
+      content_b64: btoa(binary)
+    });
+  }
+
+  const res = await fetch("/api/upload-resumes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      files: encodedFiles,
+      resumes_dir: document.getElementById("cfgResumesDir").value.trim()
+    })
+  });
+  const data = await res.json();
+  if (data.ok) {
+    await fetchState();
+    showToast(`Uploaded ${data.uploaded} resume file(s) & updated ATS scores!`);
+  } else {
+    showToast("Upload error: " + (data.error || "Failed"));
+  }
+}
+
+document.getElementById("directResumeFilesInput").addEventListener("change", async (e) => {
+  await uploadSelectedResumeFiles(e.target.files);
+  e.target.value = "";
+});
+
+document.getElementById("directResumeFolderInput").addEventListener("change", async (e) => {
+  await uploadSelectedResumeFiles(e.target.files);
+  e.target.value = "";
+});
+
+document.getElementById("saveConfigBtn").addEventListener("click", async () => {
+  const payload = {
+    name: document.getElementById("cfgName").value.trim(),
+    email: document.getElementById("cfgEmail").value.trim(),
+    phone: document.getElementById("cfgPhone").value.trim(),
+    linkedin: document.getElementById("cfgLinkedin").value.trim(),
+    full_location: document.getElementById("cfgLocation").value.trim(),
+    resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
+  };
+  const res = await fetch("/api/save-config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (data.ok) {
+    configHydrated = false;
+    document.getElementById("profileModal").classList.remove("open");
+    await fetchState();
+    showToast(`Saved! ${data.resume_count} resume(s) active for ATS matching.`);
+  }
+});
+
+// Top 10 Portals Selection & Fetch
 document.getElementById("selectAllPortals").addEventListener("change", (e) => {
   const checked = e.target.checked;
   selectedPortals.clear();
@@ -2347,28 +2629,6 @@ document.getElementById("fetchSelectedPortalsBtn").addEventListener("click", asy
   }
 });
 
-document.getElementById("saveConfigBtn").addEventListener("click", async () => {
-  const payload = {
-    name: document.getElementById("cfgName").value.trim(),
-    email: document.getElementById("cfgEmail").value.trim(),
-    phone: document.getElementById("cfgPhone").value.trim(),
-    linkedin: document.getElementById("cfgLinkedin").value.trim(),
-    full_location: document.getElementById("cfgLocation").value.trim(),
-    resumes_dir: document.getElementById("cfgResumesDir").value.trim(),
-  };
-  const res = await fetch("/api/save-config", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (data.ok) {
-    configHydrated = false;
-    await fetchState();
-    showToast(`Saved! Found ${data.resume_count} resume(s) in folder.`);
-  }
-});
-
 document.getElementById("addSiteBtn").addEventListener("click", async () => {
   const input = document.getElementById("customSiteUrl");
   const url = input.value.trim();
@@ -2407,14 +2667,25 @@ document.getElementById("siteChips").addEventListener("click", async (e) => {
   await fetchState();
 });
 
-document.getElementById("fetchBoardsBtn").addEventListener("click", async () => {
-  await fetch("/api/fetch-boards", { method: "POST" });
-  showToast("Fetching live job boards...");
-  await fetchState();
-});
-
+// Right Panel PRO Actions
 document.getElementById("checkRepliesBtn").addEventListener("click", () => {
   openUpgradeModal("Check Company Email Replies");
+});
+
+document.getElementById("globalJdBtn").addEventListener("click", () => {
+  openUpgradeModal("JD Analysis");
+});
+
+document.getElementById("globalInterviewPrepBtn").addEventListener("click", () => {
+  openUpgradeModal("Interview Prep");
+});
+
+document.getElementById("globalMockTestBtn").addEventListener("click", () => {
+  openUpgradeModal("Mock Test to Crack");
+});
+
+document.getElementById("openExcelBtn").addEventListener("click", () => {
+  openUpgradeModal("Open Excel Tracker");
 });
 
 document.getElementById("resetFiltersBtn").addEventListener("click", () => {
@@ -2426,6 +2697,7 @@ document.getElementById("resetFiltersBtn").addEventListener("click", () => {
   showToast("Filters reset.");
 });
 
+// Table Row Actions
 const tbody = document.getElementById("jobsBody");
 tbody.addEventListener("click", async (e) => {
   const btn = e.target.closest("button");
@@ -2439,25 +2711,36 @@ tbody.addEventListener("click", async (e) => {
     return;
   }
 
-  if (btn.dataset.action === "jd") {
-    openUpgradeModal("JD");
-    return;
-  }
-
-  if (btn.dataset.action === "interview-prep") {
-    openUpgradeModal("Interview Prep");
-    return;
-  }
-
-  if (btn.dataset.action === "mock-test") {
-    openUpgradeModal("Mock Test to Crack");
+  if (btn.dataset.action === "tailor-ats") {
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Generating ATS Resume...";
+    try {
+      const res = await fetch("/api/tailor-ats-resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id })
+      });
+      const data = await res.json();
+      if (data.ok && data.content) {
+        const safeTitle = (job.title || "Role").replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "");
+        openInfoModal(
+          `Tailored ATS Resume — ${job.title} (${job.company})`,
+          data.content,
+          `ATS_Tailored_Resume_${safeTitle}.txt`
+        );
+      } else {
+        showToast("Error: " + (data.error || "Could not tailor resume."));
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
     return;
   }
 
   if (btn.dataset.action === "note") {
-    document.getElementById("modalTitle").textContent = `Cover Note — ${job.title}`;
-    document.getElementById("modalBody").textContent = job.coverNote;
-    document.getElementById("infoModal").classList.add("open");
+    openInfoModal(`Cover Note — ${job.title}`, job.coverNote);
   }
 
   if (btn.dataset.action === "autofill-prompt") {
@@ -2467,13 +2750,14 @@ tbody.addEventListener("click", async (e) => {
       `Phone: ${cfg.phone || ""}`,
       `LinkedIn: ${cfg.linkedin || ""}`,
       `Location: ${cfg.full_location || ""}`,
-      `Resume to Attach: ${job.resumeFile || "Select from resumes folder"}`,
+      `Resume to Attach: ${job.resumeFile || "Select from uploaded resumes"}`,
       `\nCover Note:\n${job.coverNote}`
     ].join("\n");
     await copyTextSafe(autoFillBundle);
-    document.getElementById("modalTitle").textContent = `Previously Filed Site (${job.siteDomain}) — Auto-Fill Ready`;
-    document.getElementById("modalBody").textContent = "Copied to clipboard! Paste into the portal or click the Form Auto-Fill Bookmarklet:\n\n" + autoFillBundle;
-    document.getElementById("infoModal").classList.add("open");
+    openInfoModal(
+      `Previously Filed Site (${job.siteDomain}) — Auto-Fill Ready`,
+      "Copied to clipboard! Paste into the portal or click the Form Auto-Fill Bookmarklet:\n\n" + autoFillBundle
+    );
   }
 
   if (btn.dataset.action === "apply") {
@@ -2504,10 +2788,6 @@ document.getElementById("regionFilter").addEventListener("change", renderAll);
 document.getElementById("disciplineKeyword").addEventListener("input", renderAll);
 document.getElementById("unappliedOnlyToggle").addEventListener("change", renderAll);
 
-document.getElementById("openExcelBtn").addEventListener("click", () => {
-  openUpgradeModal("Open Excel Tracker");
-});
-
 document.getElementById("closeUpgradeBtn").addEventListener("click", () => {
   document.getElementById("upgradeModal").classList.remove("open");
 });
@@ -2518,19 +2798,31 @@ document.getElementById("copyProEmailBtn").addEventListener("click", async () =>
   showToast("Email copied!");
 });
 
-document.getElementById("viewFiledSitesBtn").addEventListener("click", () => {
-  document.getElementById("modalTitle").textContent = "Previously Filed Sites Saved for Auto-Fill (autofill_sites.json)";
-  document.getElementById("modalBody").textContent = JSON.stringify(state.filed_sites || {}, null, 2);
-  document.getElementById("infoModal").classList.add("open");
+document.getElementById("closeModalBtn").addEventListener("click", () => {
+  document.getElementById("infoModal").classList.remove("open");
 });
 
-document.getElementById("closeModalBtn").addEventListener("click", () => {
+document.getElementById("closeModalTopBtn").addEventListener("click", () => {
   document.getElementById("infoModal").classList.remove("open");
 });
 
 document.getElementById("copyModalBtn").addEventListener("click", async () => {
   await copyTextSafe(document.getElementById("modalBody").textContent);
   showToast("Copied to clipboard!");
+});
+
+document.getElementById("downloadModalBtn").addEventListener("click", () => {
+  const content = document.getElementById("modalBody").textContent || "";
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = currentModalDownloadFilename || "Tailored_ATS_Resume.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast("Tailored ATS resume downloaded!");
 });
 
 setInterval(() => { if (state.fetching_boards) fetchState(); }, 2000);
@@ -2614,7 +2906,6 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     "user_config": dict(USER_CONFIG_INTERNAL),
                     "jobs": list(APP_STATE["jobs"]),
                     "custom_sites": list(APP_STATE["custom_sites"]),
-                    "logs": list(APP_STATE["logs"]),
                     "email_alerts": list(APP_STATE["email_alerts"]),
                 }
             self._send_json(snapshot, 200)
@@ -2641,7 +2932,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             else:
                 msg = (
                     f"Resume file '{safe_name}' was not found.\n"
-                    f"Please place your resume files inside:\n{rdir}"
+                    f"Please upload your resume files in User Profile & Resume Data Entry."
                 ).encode("utf-8")
                 self._send_bytes(msg, "text/plain; charset=utf-8", 404)
             return
@@ -2663,7 +2954,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             length = 0
-        raw_body = self.rfile.read(max(0, min(length, 2_000_000))).decode("utf-8") if length > 0 else "{}"
+        raw_body = self.rfile.read(max(0, min(length, 25_000_000))).decode("utf-8") if length > 0 else "{}"
         try:
             data = json.loads(raw_body or "{}")
         except Exception:
@@ -2682,14 +2973,35 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 refresh_job_resumes_and_notes_locked()
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
                 res_count = len(APP_STATE["available_resumes"])
-                rdir_val = USER_CONFIG_INTERNAL["resumes_dir"] or "Not set"
-            add_log(f"Updated profile & resumes folder ({rdir_val}) — {res_count} resume(s) found.")
             self._send_json({"ok": True, "resume_count": res_count}, 200)
+
+        elif path == "/api/upload-resumes":
+            files = data.get("files") if isinstance(data.get("files"), list) else []
+            custom_dir = (data.get("resumes_dir") or "").strip()
+            target_dir = get_effective_resumes_dir(custom_dir or USER_CONFIG_INTERNAL.get("resumes_dir", ""))
+            os.makedirs(target_dir, exist_ok=True)
+            uploaded_count = 0
+            for fobj in files:
+                fname = os.path.basename(str(fobj.get("name") or "").strip())
+                b64_data = str(fobj.get("content_b64") or "")
+                if not fname or not b64_data:
+                    continue
+                if not fname.lower().endswith((".pdf", ".doc", ".docx", ".txt")):
+                    continue
+                try:
+                    raw_bytes = base64.b64decode(b64_data)
+                    with open(os.path.join(target_dir, fname), "wb") as out_f:
+                        out_f.write(raw_bytes)
+                    uploaded_count += 1
+                except Exception:
+                    continue
+            with STATE_LOCK:
+                refresh_job_resumes_and_notes_locked()
+                update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
+            self._send_json({"ok": True, "uploaded": uploaded_count}, 200)
 
         elif path in ("/api/browser-closed", "/api/purge-applied-on-open"):
             removed = purge_applied_jobs_from_active_list()
-            if removed > 0:
-                add_log(f"Browser session reset: removed {removed} previously applied job(s) from active view.")
             self._send_json({"ok": True, "removed": removed}, 200)
 
         elif path == "/api/fetch-selected-sites":
@@ -2721,9 +3033,8 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                         save_custom_sites(APP_STATE["custom_sites"])
                         sync_filed_flags_locked()
                     added_total += len(fresh)
-                    add_log(f"Ticked site fetched: {target_url} ({len(scraped)} job(s))")
-                except Exception as e:
-                    add_log(f"  [!] Ticked site error ({target_url}): {e}")
+                except Exception:
+                    pass
             with STATE_LOCK:
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             self._send_json({"ok": True, "processed": len(clean_urls), "added": added_total}, 200)
@@ -2743,7 +3054,6 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                     save_custom_sites(APP_STATE["custom_sites"])
                     sync_filed_flags_locked()
                     update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-                add_log(f"Scraped {len(new_jobs)} matching job(s) from {url}")
                 self._send_json({"ok": True, "added": len(new_jobs)}, 200)
             except Exception as e:
                 self._send_json({"error": str(e)}, 400)
@@ -2755,7 +3065,6 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                 APP_STATE["jobs"] = [j for j in APP_STATE["jobs"] if j.get("customSourceUrl") != url]
                 save_custom_sites(APP_STATE["custom_sites"])
                 update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-            add_log(f"Removed custom scraped site: {url}")
             self._send_json({"ok": True}, 200)
 
         elif path == "/api/fetch-boards":
@@ -2764,6 +3073,17 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             if not already_fetching:
                 threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
             self._send_json({"ok": True}, 200)
+
+        elif path == "/api/tailor-ats-resume":
+            jid = data.get("id")
+            with STATE_LOCK:
+                job = next((j for j in APP_STATE["jobs"] if j["id"] == jid), None)
+                cfg_now = dict(USER_CONFIG_INTERNAL)
+            if not job:
+                self._send_json({"ok": False, "error": "Job not found."}, 404)
+                return
+            tailored_text = generate_tailored_ats_resume(job, cfg_now)
+            self._send_json({"ok": True, "content": tailored_text}, 200)
 
         elif path == "/api/job-prep":
             jid = data.get("id")
@@ -2788,11 +3108,7 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
                         APP_STATE["filed_sites"] = record_filed_site(job, USER_CONFIG_INTERNAL)
                     sync_filed_flags_locked()
                     save_applied_history_from_jobs(APP_STATE["jobs"])
-                    path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-                else:
-                    path_out = ""
-            if path_out:
-                add_log(f"Auto-synced Excel tracker: {os.path.basename(path_out)}")
+                    update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             self._send_json({"ok": True}, 200)
 
         elif path == "/api/check-replies":
@@ -2807,18 +3123,11 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             alerts = check_company_email_replies(jobs_snapshot, cfg_now)
             with STATE_LOCK:
                 APP_STATE["email_alerts"] = alerts
-            add_log(f"Inbox check complete: {len(alerts)} company reply alert(s) found.")
-            for a in alerts:
-                add_log(
-                    f"  -> {a['company']} ({a.get('role_title') or a['subject']}) | "
-                    f"Resume: {a.get('resume_file') or 'N/A'} | JD: {a.get('jd_url') or 'N/A'}"
-                )
             self._send_json({"ok": True, "count": len(alerts)}, 200)
 
         elif path == "/api/sync-excel":
             with STATE_LOCK:
-                path_out = update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
-            add_log(f"Excel tracker updated: {path_out}")
+                update_excel_tracker(APP_STATE["jobs"], USER_CONFIG_INTERNAL["resumes_dir"])
             self._send_json({"ok": True}, 200)
 
         elif path == "/api/open-excel":
@@ -2849,19 +3158,14 @@ def main():
                 os.makedirs(rdir, exist_ok=True)
             except Exception:
                 pass
+        else:
+            os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
         if not CLEAN_START:
             APP_STATE["filed_sites"] = load_filed_sites()
             APP_STATE["custom_sites"] = load_saved_custom_sites()
 
-    add_log(f"JobHunter AI App ready. Resumes folder: {rdir or 'Not set'}")
-    with STATE_LOCK:
-        filed_count = len(APP_STATE["filed_sites"])
-    add_log(f"Loaded {filed_count} saved auto-fill site(s).")
-
     if "--no-autofetch" not in sys.argv and not CLEAN_START:
         threading.Thread(target=fetch_all_14_boards_worker, daemon=True).start()
-    elif CLEAN_START:
-        add_log("Started in CLEAN mode (no initial job listings or auto-fetch).")
 
     threading.Thread(target=email_monitor_loop, daemon=True).start()
 
