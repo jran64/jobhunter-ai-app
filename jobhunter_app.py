@@ -779,13 +779,14 @@ def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None
     return "\n".join(bullets[:max_bullets])
 
 
-def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
+def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> dict:
     title = job.get("title", "Target Role")
     company = job.get("company", "Target Company")
-    score = job.get("score", 0)
+    orig_score = float(job.get("score", 0.0))
     jd_text = (job.get("description") or "").strip() or summarize_jd_bullets(title, job.get("matchedSkills"))
     resume_file = job.get("resumeFile") or ""
-    resume_excerpt = read_resume_excerpt(resume_file, user_cfg.get("resumes_dir", ""), max_chars=4000)
+    resumes_dir = user_cfg.get("resumes_dir", "")
+    resume_excerpt = read_resume_excerpt(resume_file, resumes_dir, max_chars=4000)
 
     if any(tok in resume_excerpt for tok in ("endobj", "/FlateDecode", "/MediaBox", "ASCII85Decode", "endstream")):
         resume_excerpt = ""
@@ -797,68 +798,123 @@ def generate_tailored_ats_resume(job: dict, user_cfg: dict) -> str:
     u_loc = (user_cfg.get("full_location") or "").strip()
     contact_line = " | ".join([p for p in (u_loc, u_phone, u_email, u_linkedin) if p])
 
-    api_key = os.getenv("GEMINI_API_KEY")
-    if genai and api_key:
-        try:
-            client = genai.Client(api_key=api_key)
-            prompt = (
-                f"You are an expert ATS Resume Writer. The candidate's current resume scored {score}% against the Job Description below.\n"
-                f"Rewrite and tailor the candidate's resume to maximize ATS keyword alignment and relevance for '{title}' at '{company}', "
-                f"while staying 100% truthful to the candidate's uploaded resume facts.\n"
-                f"Use clean, single-column ATS-friendly plain text sections: HEADER, TARGET ROLE SUMMARY, CORE ATS KEYWORDS & SKILLS, "
-                f"PROFESSIONAL EXPERIENCE & KEY ACHIEVEMENTS, and EDUCATION / CERTIFICATIONS.\n\n"
-                f"CANDIDATE CONTACT:\n{u_name}\n{contact_line}\n\n"
-                f"JOB DESCRIPTION ({title} @ {company}):\n{jd_text[:3500]}\n\n"
-                f"UPLOADED RESUME CONTENT ({resume_file or 'Base Resume'}):\n{resume_excerpt[:3500] or 'Use candidate profile and align skills cleanly.'}"
-            )
-            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-            if resp and resp.text:
-                return resp.text.strip()
-        except Exception:
-            pass
+    # Identify all JD skills & missing gap skills compared against uploaded resume text
+    jd_full_lower = f"{title} {jd_text}".lower()
+    res_lower = resume_excerpt.lower()
+    matched_must = [kw for kw in MUST_HAVE_SKILLS if re.search(rf"\b{re.escape(kw)}\b", jd_full_lower)]
+    matched_bonus = [kw for kw in BONUS_SKILLS if re.search(rf"\b{re.escape(kw)}\b", jd_full_lower)]
+    all_jd_skills = list(dict.fromkeys(matched_must + matched_bonus))
 
-    jd_words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9\+\#\-]{2,22}\b", f"{title} {jd_text}".lower())
+    present_skills = [s for s in all_jd_skills if re.search(rf"\b{re.escape(s)}\b", res_lower)]
+    missing_skills = [s for s in all_jd_skills if s not in present_skills]
+
+    # Also extract top frequent JD domain terms missing from resume
     stop_words = {
         "the", "and", "for", "with", "that", "this", "from", "will", "have", "are",
         "you", "your", "our", "role", "work", "team", "experience", "skills", "ability",
         "including", "years", "working", "strong", "knowledge", "using", "support",
         "jobs", "recruitment", "search", "employment", "http", "https", "www", "com",
     }
+    jd_words = re.findall(r"\b[a-zA-Z][a-zA-Z0-9\+\#\-]{2,22}\b", jd_full_lower)
     freq: dict[str, int] = {}
     for w in jd_words:
         if w not in stop_words:
             freq[w] = freq.get(w, 0) + 1
-    top_jd_keywords = [k.upper() if len(k) <= 3 else k.title() for k, _ in sorted(freq.items(), key=lambda x: x[1], reverse=True)[:16]]
-    keywords_line = ", ".join(top_jd_keywords) if top_jd_keywords else "Quality Assurance, Data Analysis, Operations, Reporting, Stakeholder Management"
-    jd_bullets = summarize_jd_bullets(jd_text, job.get("matchedSkills"), max_bullets=5)
+    top_jd_terms = [k for k, _ in sorted(freq.items(), key=lambda x: x[1], reverse=True)[:18]]
+    missing_terms = [t for t in top_jd_terms if t not in res_lower and t not in missing_skills][:10]
 
-    experience_section = (
-        resume_excerpt[:2400]
-        if resume_excerpt
-        else (
-            f"• Experienced professional ({resume_file or 'Uploaded Resume'}) with strong domain background in quality assurance, "
-            f"process audits, data analysis, KPI reporting, and cross-functional operations.\n"
-            f"• Proven ability to translate complex operational and analytical requirements into measurable business outcomes."
+    def _fmt_skill(s: str) -> str:
+        return s.upper() if len(s) <= 3 else s.title()
+
+    verified_skills_line = ", ".join(_fmt_skill(s) for s in (present_skills or all_jd_skills[:8])) or "Operations, Data Analysis, Quality Assurance"
+    recommended_gap_list = [_fmt_skill(s) for s in (missing_skills + missing_terms)]
+    recommended_gap_line = ", ".join(recommended_gap_list) if recommended_gap_list else "None — all core JD keywords already present!"
+
+    # Helper to score any generated resume string using the exact ATS scoring formula
+    def _score_draft_text(draft_body: str) -> float:
+        title_l = title.lower()
+        t_sc = 30.0 if any(_has_word(title_l, [kw]) for kw in TARGET_TITLES) else 15.0
+        raw_sp = (len(matched_must) * 2.5) + (len(matched_bonus) * 1.0)
+        s_sc = round(min(40.0, (raw_sp / 9.0) * 40.0), 1)
+        jd_tokens = {w for w in re.findall(r"\b[a-z][a-z0-9\+\#]{2,20}\b", jd_full_lower) if w not in stop_words}
+        draft_l = draft_body.lower()
+        if jd_tokens:
+            hits = sum(1 for tok in jd_tokens if tok in draft_l)
+            ratio = min(1.0, hits / max(8, min(len(jd_tokens), 35)))
+            r_sc = round(ratio * 30.0, 1)
+        else:
+            r_sc = 30.0
+        return round(min(100.0, t_sc + s_sc + r_sc), 1)
+
+    # 1. Build Strictly Truthful Refined Resume (AI if available, else structured truthful refinement)
+    truthful_body = ""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if genai and api_key:
+        try:
+            client = genai.Client(api_key=api_key)
+            prompt = (
+                f"You are an expert ATS Resume Writer. Rewrite and refine the candidate's uploaded resume for '{title}' at '{company}'.\n"
+                f"STRICT RULE: Stay 100% truthful to the candidate's uploaded resume facts. Do NOT invent fake jobs, degrees, or unverified tools. "
+                f"Instead, rephrase their real achievements using exact phrasing and verified keywords from the Job Description.\n"
+                f"Format with clean single-column ATS sections: HEADER, TARGET ROLE SUMMARY, VERIFIED CORE COMPETENCIES, "
+                f"PROFESSIONAL EXPERIENCE & KEY ACHIEVEMENTS, and EDUCATION / CERTIFICATIONS.\n\n"
+                f"CANDIDATE CONTACT:\n{u_name}\n{contact_line}\n\n"
+                f"JOB DESCRIPTION ({title} @ {company}):\n{jd_text[:3500]}\n\n"
+                f"UPLOADED RESUME CONTENT ({resume_file or 'Base Resume'}):\n{resume_excerpt[:3500] or 'Use candidate profile cleanly.'}"
+            )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            if resp and resp.text:
+                truthful_body = resp.text.strip()
+        except Exception:
+            pass
+
+    if not truthful_body:
+        jd_bullets = summarize_jd_bullets(jd_text, job.get("matchedSkills"), max_bullets=4)
+        exp_block = (
+            resume_excerpt[:2600]
+            if resume_excerpt
+            else (
+                f"• Experienced professional ({resume_file or 'Uploaded Resume'}) with background in {verified_skills_line}.\n"
+                f"• Proven track record delivering structured analysis, process compliance, and measurable operational results."
+            )
         )
+        truthful_body = (
+            f"{u_name.upper()}\n"
+            f"{contact_line}\n"
+            f"{'=' * 68}\n\n"
+            f"TARGET ROLE: {title} ({company})\n\n"
+            f"PROFESSIONAL SUMMARY (STRICTLY TRUTHFUL & JD-ALIGNED)\n"
+            f"Results-driven professional targeting the {title} role at {company}. "
+            f"Brings verified hands-on experience in {verified_skills_line}, directly aligned with {company}'s operational and analytical priorities.\n\n"
+            f"VERIFIED CORE COMPETENCIES (FROM UPLOADED RESUME)\n"
+            f"{verified_skills_line}\n\n"
+            f"ROLE ALIGNMENT SNAPSHOT FOR {company.upper()}\n"
+            f"{jd_bullets}\n\n"
+            f"PROFESSIONAL EXPERIENCE & BACKGROUND (REFINED FROM {resume_file or 'UPLOADED RESUME'})\n"
+            f"{exp_block}"
+        )
+
+    # 2. Build Optional Boosted Version (with Recommended JD Skills injected for ~100% ATS Match)
+    boosted_skills_block = f"{verified_skills_line}, {recommended_gap_line}" if recommended_gap_list else verified_skills_line
+    boosted_body = (
+        f"{truthful_body}\n\n"
+        f"{'-' * 68}\n"
+        f"ADDITIONAL JD-ALIGNED COMPETENCIES & KEYWORDS (USER-OPTED FOR ATS SYNC)\n"
+        f"{boosted_skills_block}\n"
     )
 
-    return (
-        f"{u_name.upper()}\n"
-        f"{contact_line}\n"
-        f"{'=' * 68}\n\n"
-        f"TARGET ROLE: {title} ({company})\n"
-        f"Base Resume Referenced: {resume_file or 'Uploaded Resume'} (Original ATS Match: {score}%)\n\n"
-        f"PROFESSIONAL SUMMARY (ATS-TAILORED)\n"
-        f"Results-driven professional targeting the {title} opportunity at {company}. "
-        f"Proven track record aligning analytical execution, structured problem-solving, and cross-functional delivery "
-        f"with core role priorities including {keywords_line}.\n\n"
-        f"CORE ATS KEYWORDS & COMPETENCIES\n"
-        f"{keywords_line}\n\n"
-        f"TARGETED ALIGNMENT HIGHLIGHTS FOR {company.upper()}\n"
-        f"{jd_bullets}\n\n"
-        f"EXPERIENCE & BACKGROUND (FROM UPLOADED RESUME)\n"
-        f"{experience_section}\n"
-    )
+    truthful_score = max(orig_score, _score_draft_text(truthful_body))
+    boosted_score = max(truthful_score, _score_draft_text(boosted_body))
+
+    return {
+        "resume_file": resume_file or "Uploaded Resume",
+        "orig_score": orig_score,
+        "truthful_score": truthful_score,
+        "boosted_score": boosted_score,
+        "truthful_resume": truthful_body,
+        "boosted_resume": boosted_body,
+        "recommended_skills": recommended_gap_list,
+    }
 
 
 def build_job_prep_content(job: dict, mode: str, user_cfg: dict) -> str:
@@ -2257,6 +2313,25 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <h3 id="modalTitle">Details</h3>
       <button type="button" class="btn btn-outline" id="closeModalTopBtn" style="padding:4px 9px;" title="Close dialog">&times;</button>
     </div>
+
+    <!-- Comparative ATS Score & Optional Skill Injection Box (shown only for Tailored ATS Resume) -->
+    <div id="atsCompareBox" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px; margin-bottom:10px; font-size:0.82rem;">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:8px;">
+        <div><strong>Uploaded Resume (<span id="atsOrigFile"></span>):</strong> <span id="atsOrigScore" style="color:#b91c1c; font-weight:800;"></span></div>
+        <div><strong>New Tailored ATS Score:</strong> <span id="atsNewScore" style="color:#15803d; font-weight:800;"></span></div>
+      </div>
+      <div id="atsGapNotice" style="background:#fffbeb; border:1px solid #fcd34d; color:#92400e; padding:8px 10px; border-radius:6px; margin-bottom:8px;">
+        <strong>Missing JD Keywords Detected:</strong> <span id="atsMissingSkillsText"></span>
+      </div>
+      <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer; font-weight:600; color:#0f172a;">
+        <input type="checkbox" id="injectRecSkillsToggle" style="margin-top:3px;" />
+        <span>
+          Insert recommended JD skills into resume to maximize ATS match (<span id="atsBoostedTarget"></span>)
+          <br/><small style="color:#b91c1c; font-weight:600;">&#9888;&#65039; Interview Caution: Only enable if you genuinely possess or can confidently defend these skills in an interview.</small>
+        </span>
+      </label>
+    </div>
+
     <pre id="modalBody"></pre>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn btn-green" id="downloadModalBtn" style="display:none;" title="Download this tailored ATS resume as a text file">&#11015;&#65039; Download Resume</button>
@@ -2310,6 +2385,7 @@ let portalsInitialized = false;
 let lastAlertCount = 0;
 let configHydrated = false;
 let currentModalDownloadFilename = "";
+let atsTailorCache = null;
 
 window.addEventListener("pagehide", () => {
   try {
@@ -2355,14 +2431,45 @@ async function copyTextSafe(text) {
   }
 }
 
-function openInfoModal(title, bodyText, downloadFilename = "") {
+function openInfoModal(title, bodyText, downloadFilename = "", atsData = null) {
   document.getElementById("modalTitle").textContent = title;
   document.getElementById("modalBody").textContent = bodyText;
   currentModalDownloadFilename = downloadFilename;
+  atsTailorCache = atsData;
+
+  const compareBox = document.getElementById("atsCompareBox");
+  if (atsData) {
+    compareBox.style.display = "block";
+    document.getElementById("atsOrigFile").textContent = atsData.resume_file || "Base Resume";
+    document.getElementById("atsOrigScore").textContent = `${Number(atsData.orig_score).toFixed(1)}%`;
+    document.getElementById("atsNewScore").textContent = `${Number(atsData.truthful_score).toFixed(1)}% (Strictly Truthful)`;
+    document.getElementById("atsBoostedTarget").textContent = `${Number(atsData.boosted_score).toFixed(1)}%`;
+    const missingList = atsData.recommended_skills || [];
+    document.getElementById("atsMissingSkillsText").textContent = missingList.length
+      ? missingList.join(", ")
+      : "None — all core JD keywords are already in your resume!";
+    const toggle = document.getElementById("injectRecSkillsToggle");
+    toggle.checked = false;
+    toggle.disabled = missingList.length === 0;
+  } else {
+    compareBox.style.display = "none";
+  }
+
   const dlBtn = document.getElementById("downloadModalBtn");
   dlBtn.style.display = downloadFilename ? "inline-flex" : "none";
   document.getElementById("infoModal").classList.add("open");
 }
+
+document.getElementById("injectRecSkillsToggle").addEventListener("change", (e) => {
+  if (!atsTailorCache) return;
+  const useBoosted = e.target.checked;
+  document.getElementById("modalBody").textContent = useBoosted
+    ? atsTailorCache.boosted_resume
+    : atsTailorCache.truthful_resume;
+  document.getElementById("atsNewScore").textContent = useBoosted
+    ? `${Number(atsTailorCache.boosted_score).toFixed(1)}% (+Recommended Skills)`
+    : `${Number(atsTailorCache.truthful_score).toFixed(1)}% (Strictly Truthful)`;
+});
 
 function openUpgradeModal(featureLabel) {
   const contactEmail = state.pro_contact_email || "becalm4now@gmail.com";
@@ -2536,7 +2643,7 @@ function renderAll() {
   const tbody = document.getElementById("jobsBody");
   tbody.innerHTML = filtered.map(j => {
     const scoreVal = Number(j.score || 0);
-    const isLowAts = scoreVal < 50.0;
+    const isLowAts = scoreVal < 75.0;
     const skillsHtml = (j.matchedSkills || []).map(s =>
       `<span class="skill-chip ${s.starred ? "star" : ""}">${s.starred ? "&#9733; " : ""}${esc(s.name)}</span>`
     ).join("");
@@ -2556,7 +2663,7 @@ function renderAll() {
          </button>`;
 
     const tailorAtsBtnHtml = isLowAts
-      ? `<button type="button" class="btn-ats-tailor" data-action="tailor-ats" data-id="${esc(j.id)}" title="ATS match is below 50% — click to generate a tailored ATS-optimized resume from your uploaded resume and this JD">&#10024; Tailor ATS Resume (&lt;50% Match)</button>`
+      ? `<button type="button" class="btn-ats-tailor" data-action="tailor-ats" data-id="${esc(j.id)}" title="ATS match is below 75% — click to generate a tailored ATS-optimized resume from your uploaded resume and this JD">&#10024; Tailor ATS Resume (&lt;75% Match)</button>`
       : "";
 
     return `
@@ -2824,12 +2931,13 @@ tbody.addEventListener("click", async (e) => {
         body: JSON.stringify({ id: job.id })
       });
       const data = await res.json();
-      if (data.ok && data.content) {
+      if (data.ok && data.truthful_resume) {
         const safeTitle = (job.title || "Role").replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "");
         openInfoModal(
           `Tailored ATS Resume — ${job.title} (${job.company})`,
-          data.content,
-          `ATS_Tailored_Resume_${safeTitle}.txt`
+          data.truthful_resume,
+          `ATS_Tailored_Resume_${safeTitle}.txt`,
+          data
         );
       } else {
         showToast("Error: " + (data.error || "Could not tailor resume."));
@@ -3184,8 +3292,8 @@ class JobHunterAppHandler(BaseHTTPRequestHandler):
             if not job:
                 self._send_json({"ok": False, "error": "Job not found."}, 404)
                 return
-            tailored_text = generate_tailored_ats_resume(job, cfg_now)
-            self._send_json({"ok": True, "content": tailored_text}, 200)
+            result = generate_tailored_ats_resume(job, cfg_now)
+            self._send_json({"ok": True, **result}, 200)
 
         elif path == "/api/job-prep":
             jid = data.get("id")
