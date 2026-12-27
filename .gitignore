@@ -2,7 +2,7 @@ jobhunter_data/
 *.xlsx
 *.pdf
 *.docx
-*.env
+.env
 __pycache__/
 build/
 dist/
