@@ -2069,7 +2069,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .ats-slider-wrap input[type="range"] { width: 120px; accent-color: #081a3b; cursor: pointer; }
     .ats-slider-val { min-width: 44px; text-align: center; background: #fef3c7; color: #081a3b; border-radius: 999px; padding: 2px 7px; font-weight: 800; }
 
-    /* Bigger & centered unapplied badge */
     .status-pill {
       display: flex; align-items: center; justify-content: center; gap: 8px;
       flex: 1 1 100%; max-width: 440px; min-height: 54px; margin: 4px auto 0;
@@ -2730,7 +2729,6 @@ function renderAll() {
   }).join("");
 }
 
-// Event bindings
 document.getElementById("appFeaturesBtn").onclick = () => document.getElementById("featuresModal").classList.add("open");
 document.getElementById("openProfileModalBtn").onclick = () => { populateProfileModalInputs(); document.getElementById("profileModal").classList.add("open"); };
 document.getElementById("posterExcelCta").onclick = async () => { await fetch("/api/open-excel", { method: "POST", body: "{}" }); showToast("Excel tracker opened!"); };
@@ -2751,7 +2749,6 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
   } finally { btn.disabled = false; btn.textContent = "Check Company Replies"; }
 };
 
-// Hover Tooltip Popup (top-level IIFE)
 (function () {
   const tipMap = [
     { match: "App Features", title: "App Features", desc: "Opens the complete button & feature reference table." },
@@ -3288,7 +3285,6 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     print(f"[fetch-selected] {u}: {exc}", file=sys.stderr)
             with STATE_LOCK:
-                # Fetch Selected Sites replaces the active list with only the marked portal(s)
                 APP_STATE["jobs"] = found
                 APP_STATE["fetch_stopped"] = False
                 APP_STATE["fetch_current"] = f"Fetched {len(found)} role(s) from selected site(s)"
@@ -3336,20 +3332,33 @@ def run_server():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     auto_crop_white_border_icons((192, 512))
+
+    host = (os.environ.get("HOST") or "0.0.0.0").strip() or "0.0.0.0"
+    env_port = (os.environ.get("PORT") or "").strip()
+    ports = [int(env_port)] if env_port.isdigit() else list(range(8000, 8020))
+
     server = None
-    for port in [int(os.environ.get("PORT", "8000"))] + list(range(8001, 8020)):
+    for port in ports:
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), JobHunterHandler)
+            server = ThreadingHTTPServer((host, port), JobHunterHandler)
             break
         except OSError:
             continue
     if server is None:
-        raise RuntimeError("Could not bind HTTP server on any port 8000-8019.")
-    local_url = f"http://127.0.0.1:{server.server_address[1]}"
-    print(f"JobHunter AI running at {local_url} (Waiting for Fetch click)")
-    def _shutdown(signum, frame): threading.Thread(target=server.shutdown, daemon=True).start()
+        raise RuntimeError(f"Could not bind HTTP server on {host} ports {ports}.")
+
+    bound_host, bound_port = server.server_address[0], server.server_address[1]
+    connect_host = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else bound_host
+    local_url = f"http://{connect_host}:{bound_port}"
+    print(f"JobHunter AI running at {bound_host}:{bound_port} (local: {local_url}, Waiting for Fetch click)", flush=True)
+
+    def _shutdown(signum, frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
     signal.signal(signal.SIGINT, _shutdown)
-    if hasattr(signal, "SIGTERM"): signal.signal(signal.SIGTERM, _shutdown)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _shutdown)
+
     if os.environ.get("NO_BROWSER", "").strip() != "1":
         threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
     try:
