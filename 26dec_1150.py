@@ -200,7 +200,7 @@ PRIVACY_HTML = """<!doctype html>
   <main>
     <a class="top-link" href="/">&larr; Back to JobHunter AI</a>
     <h1>Privacy Policy for JobHunter AI</h1>
-    <div class="meta">Last updated: [DATE] &bull; App: JobHunter AI</div>
+    <div class="meta">Last updated: December 28, 2026 &bull; App: JobHunter AI</div>
     <p>JobHunter AI helps job seekers discover opportunities, check resume alignment, prepare application auto-fill details, track applications, and monitor optional inbox replies. We do not sell personal profile data or resumes to third-party data brokers.</p>
     <h2>1. Information Handled</h2>
     <ul>
@@ -210,7 +210,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate ATS gap checks, interview prep, and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites. Submitting applications on external portals is governed by each portal's privacy policy. Contact <strong>[SUPPORT_EMAIL]</strong> for support.</p>
+    <p>JobHunter AI links out to job boards and career sites. Submitting applications on external portals is governed by each portal's privacy policy. Contact <strong>rajashkavi@gmail.com</strong> for support.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved profile settings, resumes, and tracker files in your configured data directory (such as <code>jobhunter_data/</code>), or use the Complete Reset button in your browser.</p>
   </main>
@@ -2670,7 +2670,7 @@ function renderAll() {
         <td>
           ${isScraped ? `<div><span class="badge-scraped">&#10024; Scraped URL Result</span></div>` : ""}
           <div class="job-row-top-header">
-            <button type="button" class="btn-row-close-topleft" data-action="close-jd-row" data-id="${esc(j.id)}">&times;</button>
+            <button type="button" class="btn-row-close-topleft" data-action="close-jd-row" data-id="${esc(j.id)}" title="Dismiss role">&times;</button>
             <a href="${esc(safeHref(j.applyUrl))}" target="_blank" rel="noopener" class="role-title">${esc(j.title)}</a>
           </div>
           <div class="meta">${esc(j.company)} &bull; ${esc(j.platform)}</div>
@@ -2729,6 +2729,7 @@ function renderAll() {
   }).join("");
 }
 
+// Event bindings
 document.getElementById("appFeaturesBtn").onclick = () => document.getElementById("featuresModal").classList.add("open");
 document.getElementById("openProfileModalBtn").onclick = () => { populateProfileModalInputs(); document.getElementById("profileModal").classList.add("open"); };
 document.getElementById("posterExcelCta").onclick = async () => { await fetch("/api/open-excel", { method: "POST", body: "{}" }); showToast("Excel tracker opened!"); };
@@ -2749,6 +2750,7 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
   } finally { btn.disabled = false; btn.textContent = "Check Company Replies"; }
 };
 
+// Hover Tooltip Popup (top-level IIFE)
 (function () {
   const tipMap = [
     { match: "App Features", title: "App Features", desc: "Opens the complete button & feature reference table." },
@@ -2768,6 +2770,14 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
     { match: "Stop Fetch", title: "Stop Active Fetch", desc: "Cancels remaining board fetches and displays only jobs fetched so far." },
     { match: "ATS:", title: "ATS Slider (0–100%)", desc: "Filters jobs by minimum ATS score and rescales ATS bars from 0% to 100%." },
     { match: "Reset Filters", title: "Reset Filters", desc: "Clears search, region, ATS slider, applied, and reply filters back to defaults." },
+    { match: "ATS Check", title: "ATS Gap Check", desc: "Compares the selected resume against JD skills and shows missing gaps." },
+    { match: "Upgrade Resume", title: "Resume Upgrade Tips", desc: "Suggests targeted skill bullets to boost ATS match for this role." },
+    { match: "Confirm Applied", title: "Confirm Application", desc: "Marks the job as Applied and logs it to the Excel tracker." },
+    { match: "Cover Note", title: "Copy Cover Note", desc: "Copies and previews the tailored cover note for this role." },
+    { match: "Company Reply", title: "Company Reply Status", desc: "Shows whether a matching inbox reply was detected for this company." },
+    { match: "Interview Prep", title: "Interview Prep", desc: "Generates STAR talking points and stage study links for this role." },
+    { match: "Test", title: "Interactive Mock Test", desc: "Opens a 4-stage practice test with model answers." },
+    { match: "JD", title: "JD Highlights", desc: "Summarizes key responsibilities and required skills from the JD." },
   ];
 
   const tipEl = document.createElement("div");
@@ -2778,8 +2788,12 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
     const target = el.closest("button, a, select, label, [role='button'], .btn, .ats-slider-wrap");
     if (!target) return null;
     const text = (target.innerText || target.textContent || "").trim();
-    if (!text) return null;
-    return tipMap.find(item => text.toLowerCase().includes(item.match.toLowerCase())) || null;
+    if (text) {
+      const matched = tipMap.find(item => text.toLowerCase().includes(item.match.toLowerCase()));
+      if (matched) return matched;
+    }
+    const titleAttr = (target.getAttribute("title") || target.getAttribute("aria-label") || "").trim();
+    return titleAttr ? { title: "Info", desc: titleAttr } : null;
   }
 
   function positionTip(e) {
@@ -3332,33 +3346,20 @@ def run_server():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     auto_crop_white_border_icons((192, 512))
-
-    host = (os.environ.get("HOST") or "0.0.0.0").strip() or "0.0.0.0"
-    env_port = (os.environ.get("PORT") or "").strip()
-    ports = [int(env_port)] if env_port.isdigit() else list(range(8000, 8020))
-
     server = None
-    for port in ports:
+    for port in [int(os.environ.get("PORT", "8000"))] + list(range(8001, 8020)):
         try:
-            server = ThreadingHTTPServer((host, port), JobHunterHandler)
+            server = ThreadingHTTPServer(("127.0.0.1", port), JobHunterHandler)
             break
         except OSError:
             continue
     if server is None:
-        raise RuntimeError(f"Could not bind HTTP server on {host} ports {ports}.")
-
-    bound_host, bound_port = server.server_address[0], server.server_address[1]
-    connect_host = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else bound_host
-    local_url = f"http://{connect_host}:{bound_port}"
-    print(f"JobHunter AI running at {bound_host}:{bound_port} (local: {local_url}, Waiting for Fetch click)", flush=True)
-
-    def _shutdown(signum, frame):
-        threading.Thread(target=server.shutdown, daemon=True).start()
-
+        raise RuntimeError("Could not bind HTTP server on any port 8000-8019.")
+    local_url = f"http://127.0.0.1:{server.server_address[1]}"
+    print(f"JobHunter AI running at {local_url} (Waiting for Fetch click)")
+    def _shutdown(signum, frame): threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGINT, _shutdown)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _shutdown)
-
+    if hasattr(signal, "SIGTERM"): signal.signal(signal.SIGTERM, _shutdown)
     if os.environ.get("NO_BROWSER", "").strip() != "1":
         threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
     try:
