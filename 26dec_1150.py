@@ -3339,10 +3339,10 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             gm = gap.get("grounded_match") or {}
             if gm.get("requirements"):
                 bullets.append("")
-                bullets.append(f"Grounded Evidence Check ? {gm.get('overall_grounded_score', 0)}% (Matched: {gm.get('matched_count', 0)}, Partial: {gm.get('partial_count', 0)}, Missing: {gm.get('missing_count', 0)})")
+                bullets.append(f"Grounded Evidence Check — {gm.get('overall_grounded_score', 0)}% (Matched: {gm.get('matched_count', 0)}, Partial: {gm.get('partial_count', 0)}, Missing: {gm.get('missing_count', 0)})")
                 for r in gm["requirements"]:
                     ev = ", ".join(e.get("card_id", "") for e in (r.get("evidence") or [])) or "no evidence"
-                    bullets.append(f"? [{r.get('status', '').upper()}] {r.get('req_id', '')}: {r.get('requirement_text', '')} ({ev})")
+                    bullets.append(f"• [{r.get('status', '').upper()}] {r.get('req_id', '')}: {r.get('requirement_text', '')} ({ev})")
             return self._send_json({"ok": True, "role": job.get("title", ""), "resume_file": gap.get("resume_file", ""), "ats_score": gap.get("ats_score", 0), "suggestions": "\n".join(bullets), "grounded_match": gm or None})
         if path == "/api/job-prep":
             with STATE_LOCK:
