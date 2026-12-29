@@ -1037,6 +1037,30 @@ def run_ats_gap_check(job: dict, user_cfg: dict, resume_override: str | None = N
         else:
             matched_reqs.append(line)
     missing_skill_labels = [_format_skill_label(s) for s in missing_skills]
+    grounded_match = None
+    try:
+        from chunker import build_index_cards
+        from matcher import match_requirements_to_resume
+        if req_lines:
+            resume_doc = {
+                "name": user_cfg.get("name", ""),
+                "skills": present_skills,
+                "experience": [
+                    {
+                        "id": "exp_1",
+                        "title": resume_file or "Uploaded Resume",
+                        "bullets": [{"id": "exp_1_excerpt", "text": resume_excerpt[:1200]}] if resume_excerpt else [],
+                    }
+                ],
+            }
+            jd_doc = {
+                "title": title,
+                "company": company,
+                "required": [{"id": f"req_{i + 1}", "text": line} for i, line in enumerate(req_lines)],
+            }
+            grounded_match = match_requirements_to_resume(build_index_cards(resume_doc=resume_doc, jd_doc=jd_doc))
+    except Exception:
+        grounded_match = None
     return {
         "role": title, "company": company, "resume_file": resume_file or "No Resume Selected",
         "ats_score": score, "jd_skills": [_format_skill_label(s) for s in core_jd_skills],
@@ -1047,7 +1071,7 @@ def run_ats_gap_check(job: dict, user_cfg: dict, resume_override: str | None = N
         "missing_requirements": missing_reqs[:6], "matched_requirements": matched_reqs[:6],
         "matched_skills_count": len(present_skills),
         "has_resume_text": bool(resume_excerpt.strip()),
-        "resume_chars": len(resume_excerpt),
+        "resume_chars": len(resume_excerpt), "grounded_match": grounded_match,
     }
 
 
