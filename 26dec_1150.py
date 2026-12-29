@@ -3312,7 +3312,14 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             gap = run_ats_gap_check(job, cfg, resume_override=data.get("resume_file"))
             bullets = [f'• Add phrase: "Hands-on experience with {s} to improve KPI accuracy and workflow delivery."' for s in (gap.get("missing_skills") or [])[:8]]
             if not bullets: bullets.append("• Strong ATS match already! Quantify 2–3 key outcomes with numbers (%, time saved, SLA).")
-            return self._send_json({"ok": True, "role": job.get("title", ""), "resume_file": gap.get("resume_file", ""), "ats_score": gap.get("ats_score", 0), "suggestions": "\n".join(bullets)})
+            gm = gap.get("grounded_match") or {}
+            if gm.get("requirements"):
+                bullets.append("")
+                bullets.append(f"Grounded Evidence Check ? {gm.get('overall_grounded_score', 0)}% (Matched: {gm.get('matched_count', 0)}, Partial: {gm.get('partial_count', 0)}, Missing: {gm.get('missing_count', 0)})")
+                for r in gm["requirements"]:
+                    ev = ", ".join(e.get("card_id", "") for e in (r.get("evidence") or [])) or "no evidence"
+                    bullets.append(f"? [{r.get('status', '').upper()}] {r.get('req_id', '')}: {r.get('requirement_text', '')} ({ev})")
+            return self._send_json({"ok": True, "role": job.get("title", ""), "resume_file": gap.get("resume_file", ""), "ats_score": gap.get("ats_score", 0), "suggestions": "\n".join(bullets), "grounded_match": gm or None})
         if path == "/api/job-prep":
             with STATE_LOCK:
                 target = next((j for j in APP_STATE["jobs"] if j["id"] == data.get("id")), None)
