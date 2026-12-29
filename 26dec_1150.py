@@ -1063,7 +1063,7 @@ def run_ats_gap_check(job: dict, user_cfg: dict, resume_override: str | None = N
         grounded_match = None
     return {
         "role": title, "company": company, "resume_file": resume_file or "No Resume Selected",
-        "ats_score": score, "jd_skills": [_format_skill_label(s) for s in core_jd_skills],
+        "ats_score": score, "jd_skills": ([_format_skill_label(s) for s in core_jd_skills] if core_jd_skills else ["No JD text scraped ? open link"]),
         "jd_requirements": req_lines, "missing_skills": missing_skill_labels,
         "missing_keywords": [_format_skill_label(k) for k in missing_keywords],
         "missing_skills_count": len(missing_skill_labels),
@@ -1692,18 +1692,42 @@ def match_best_resume_from_folder(combined_text: str, resumes_dir: str) -> str:
 
 def compute_resume_ats_score(job: dict, matched_must: list[str], matched_bonus: list[str], resume_file: str, resumes_dir: str) -> tuple[float, float, float, float]:
     title_lower = (job.get("title") or "").lower()
-    jd_full = f"{title_lower} {(job.get('description') or '').lower()}"
+    desc_text = (job.get("description") or "").strip()
+    jd_full = f"{title_lower} {desc_text.lower()}"
+
     title_score = 30.0 if any(_has_word(title_lower, [kw]) for kw in TARGET_TITLES) else 15.0
-    skill_score = round(min(40.0, (((len(matched_must) * 2.5) + len(matched_bonus)) / 9.0) * 40.0), 1)
+
+    # Honest skill score: penalize when core JD skills are missing from resume
+    all_jd_skills = list(dict.fromkeys(matched_must + matched_bonus))
+    if not all_jd_skills or len(desc_text) < 80:
+        # Title-only or minimal scrape (e.g. Internshala link fallback)
+        skill_score = 0.0
+    else:
+        skill_score = round(min(40.0, (((len(matched_must) * 2.5) + len(matched_bonus)) / 9.0) * 40.0), 1)
+
     resume_overlap_score = 0.0
     if resume_file:
         res_text = read_resume_excerpt(resume_file, resumes_dir, max_chars=3500).lower()
         jd_tokens = {w for w in re.findall(r"\b[a-z][a-z0-9\+\#]{2,20}\b", jd_full) if w not in {"the", "and", "for", "with", "that", "this", "from", "will", "have", "are", "you", "your", "our", "role", "work", "team"}}
         if jd_tokens and res_text:
             resume_overlap_score = round(min(1.0, sum(1 for tok in jd_tokens if tok in res_text) / max(8, min(len(jd_tokens), 35))) * 30.0, 1)
-        else:
-            resume_overlap_score = 12.0
-    return round(min(100.0, title_score + skill_score + resume_overlap_score), 1), title_score, skill_score, resume_overlap_score
+
+        # If we have a real JD with core skills, deduct missing skills so 100% never shows alongside missing skills
+        if all_jd_skills and res_text:
+            norm_res = _normalize_match_text(res_text)
+            present_count = sum(1 for s in all_jd_skills if _skill_present(norm_res, s))
+            missing_count = len(all_jd_skills) - present_count
+            if missing_count > 0:
+                penalty = min(35.0, missing_count * (40.0 / max(1, len(all_jd_skills))) * 0.65)
+                skill_score = round(max(0.0, skill_score - penalty), 1)
+
+    total = round(min(100.0, title_score + skill_score + resume_overlap_score), 1)
+    # Hard ceiling: if any JD skill is missing, never display 100.0%
+    if total >= 100.0 and all_jd_skills and resume_file:
+        norm_res = _normalize_match_text(read_resume_excerpt(resume_file, resumes_dir, max_chars=3500).lower())
+        if any(not _skill_present(norm_res, s) for s in all_jd_skills):
+            total = 94.0
+    return total, title_score, skill_score, resume_overlap_score
 
 
 def select_resume_and_note(job: dict, matched_skills: list[str], user_cfg: dict) -> tuple[str, str]:
