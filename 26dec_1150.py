@@ -33,7 +33,38 @@ try:
     from google import genai
 except ImportError:
     genai = None
+    try:
+    from schemas import ResumeDoc, JobDescriptionDoc
+    from ingest import extract_structured
+except ImportError:
+    ResumeDoc = None
+    JobDescriptionDoc = None
+    extract_structured = None
 
+def parse_resume_and_jd_structured(resume_text: str, jd_text: str) -> dict:
+    if not extract_structured or not ResumeDoc or not JobDescriptionDoc:
+        return {"error": "Structured ingestion modules not available."}
+    resume_doc = extract_structured(
+        resume_text,
+        ResumeDoc,
+        "Extract strictly from the text. Preserve original facts and numbers. Assign sequential IDs: exp_1, exp_2 for roles; exp_1_b1, exp_1_b2 for bullets.",
+    )
+    jd_doc = extract_structured(
+        jd_text,
+        JobDescriptionDoc,
+        "Extract strictly from the text. Assign sequential IDs: req_1, req_2 for required/experience; pref_1, pref_2 for preferred.",
+    )
+    return {
+        "resume": resume_doc.model_dump(),
+        "job_description": jd_doc.model_dump(),
+    }
+try:
+    from schemas import ResumeDoc, JobDescriptionDoc
+    from ingest import extract_structured
+except ImportError:
+    ResumeDoc = None
+    JobDescriptionDoc = None
+    extract_structured = None
 try:
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -1158,7 +1189,7 @@ def build_job_prep_content(job: dict, mode: str, user_cfg: dict, stage: int = 1)
                 f"Generate tailored Interview Prep for '{title}' at '{company}' calibrated to {stage_label} ({stage_focus}).\n"
                 f"Resume ({resume_file}), skills ({', '.join(matched)}).\n\nJD:\n{jd_text[:3000]}\n\nRESUME:\n{resume_excerpt[:2000]}"
             )
-            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            resp = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
             if resp and resp.text:
                 return f"{resource_header}\n{'=' * 68}\n\n{resp.text.strip()}"
         except Exception as exc:
@@ -1752,7 +1783,7 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict, newly_scraped: bool = 
         try:
             client = genai.Client(api_key=api_key)
             resp = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3.5-flash-lite",
                 contents=f"Extract up to 8 relevant open job roles from this career page ({target_url}). Return ONLY a JSON array with keys: `title`, `company`, `location`, `description`, `url`.\n\nText:\n{clean(raw_html)[:14000]}",
                 config={"response_mime_type": "application/json"},
             )
