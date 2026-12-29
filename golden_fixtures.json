@@ -1,0 +1,100 @@
+{
+  "fixtures": [
+    {
+      "id": "ops_bi_strong_match",
+      "description": "Strong match for Operations & BI Manager with SQL, Power BI, and QA audit evidence",
+      "resume_doc": {
+        "name": "Candidate A",
+        "summary": "Operations analytics lead focused on KPI reporting and compliance audits.",
+        "skills": ["SQL", "Power BI", "Audit", "Quality Assurance"],
+        "experience": [
+          {
+            "id": "exp_1",
+            "title": "Senior Operations Analyst",
+            "company": "Northstar Ops",
+            "dates": "2022-2026",
+            "summary": "Built executive KPI reporting and audit workflows.",
+            "bullets": [
+              {"id": "exp_1_b1", "text": "Automated SQL pipelines and Power BI dashboards for KPI reporting."},
+              {"id": "exp_1_b2", "text": "Led internal quality assurance and root cause audits across 4 regions."}
+            ]
+          }
+        ]
+      },
+      "jd_doc": {
+        "title": "Operations & BI Manager",
+        "company": "Example Corp",
+        "required": [
+          {"id": "req_1", "text": "SQL and Power BI dashboarding for KPI reporting."},
+          {"id": "req_2", "text": "Terraform and Kubernetes production cluster management."}
+        ],
+        "preferred": [
+          {"id": "pref_1", "text": "Quality assurance and root cause audit experience."}
+        ]
+      },
+      "expected": {
+        "req_1": "matched",
+        "req_2": "missing",
+        "pref_1": "matched"
+      }
+    },
+    {
+      "id": "partial_and_missing_resume",
+      "description": "Empty resume bullets and no skills should mark required items missing",
+      "resume_doc": {
+        "name": "Candidate B",
+        "summary": "",
+        "skills": [],
+        "experience": []
+      },
+      "jd_doc": {
+        "title": "Data & Compliance Analyst",
+        "company": "Example Corp",
+        "required": [
+          {"id": "req_1", "text": "SQL querying and Excel reporting."},
+          {"id": "req_2", "text": "ISO compliance audits."}
+        ],
+        "preferred": []
+      },
+      "expected": {
+        "req_1": "missing",
+        "req_2": "missing"
+      }
+    },
+    {
+      "id": "alias_expansion_check",
+      "description": "Alias matching (e.g., T-SQL / RCA) should ground without inventing claims",
+      "resume_doc": {
+        "name": "Candidate C",
+        "summary": "Process analyst.",
+        "skills": ["T-SQL", "RCA"],
+        "experience": [
+          {
+            "id": "exp_1",
+            "title": "Process Analyst",
+            "company": "Ledger Works",
+            "dates": "2024-2026",
+            "summary": "",
+            "bullets": [
+              {"id": "exp_1_b1", "text": "Wrote T-SQL scripts and ran RCA investigations on SLA misses."}
+            ]
+          }
+        ]
+      },
+      "jd_doc": {
+        "title": "Reporting & Quality Lead",
+        "company": "Example Corp",
+        "required": [
+          {"id": "req_1", "text": "SQL experience and root cause analysis."}
+        ],
+        "preferred": [
+          {"id": "pref_1", "text": "SAP S/4HANA finance configuration."}
+        ]
+      },
+      "expected": {
+        "req_1": "matched",
+        "pref_1": "missing"
+      }
+    }
+  ]
+}
