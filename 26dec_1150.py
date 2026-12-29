@@ -33,13 +33,15 @@ try:
     from google import genai
 except ImportError:
     genai = None
-    try:
+
+try:
     from schemas import ResumeDoc, JobDescriptionDoc
     from ingest import extract_structured
 except ImportError:
     ResumeDoc = None
     JobDescriptionDoc = None
     extract_structured = None
+
 
 def parse_resume_and_jd_structured(resume_text: str, jd_text: str) -> dict:
     if not extract_structured or not ResumeDoc or not JobDescriptionDoc:
@@ -58,13 +60,7 @@ def parse_resume_and_jd_structured(resume_text: str, jd_text: str) -> dict:
         "resume": resume_doc.model_dump(),
         "job_description": jd_doc.model_dump(),
     }
-try:
-    from schemas import ResumeDoc, JobDescriptionDoc
-    from ingest import extract_structured
-except ImportError:
-    ResumeDoc = None
-    JobDescriptionDoc = None
-    extract_structured = None
+
 try:
     import openpyxl
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -231,7 +227,7 @@ PRIVACY_HTML = """<!doctype html>
   <main>
     <a class="top-link" href="/">&larr; Back to JobHunter AI</a>
     <h1>Privacy Policy for JobHunter AI</h1>
-    <div class="meta">Last updated: December 28, 2026 &bull; App: JobHunter AI</div>
+    <div class="meta">Last updated: December 24, 2026 &bull; App: JobHunter AI</div>
     <p>JobHunter AI helps job seekers discover opportunities, check resume alignment, prepare application auto-fill details, track applications, and monitor optional inbox replies. We do not sell personal profile data or resumes to third-party data brokers.</p>
     <h2>1. Information Handled</h2>
     <ul>
@@ -241,7 +237,7 @@ PRIVACY_HTML = """<!doctype html>
       <li><strong>Optional AI Custom Scraper &amp; Prep:</strong> If an AI API key is configured, job descriptions and resume context are used to extract listings or generate ATS gap checks, interview prep, and mock tests.</li>
     </ul>
     <h2>2. External Job Portals &amp; Pro Features</h2>
-    <p>JobHunter AI links out to job boards and career sites. Submitting applications on external portals is governed by each portal's privacy policy. Contact <strong>rajashkavi@gmail.com</strong> for support.</p>
+    <p>JobHunter AI links out to job boards and career sites. Submitting applications on external portals is governed by each portal's privacy policy. Contact <strong></strong> for support.</p>
     <h2>3. Data Control &amp; Contact</h2>
     <p>You can update or clear saved profile settings, resumes, and tracker files in your configured data directory (such as <code>jobhunter_data/</code>), or use the Complete Reset button in your browser.</p>
   </main>
@@ -2100,6 +2096,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     .ats-slider-wrap input[type="range"] { width: 120px; accent-color: #081a3b; cursor: pointer; }
     .ats-slider-val { min-width: 44px; text-align: center; background: #fef3c7; color: #081a3b; border-radius: 999px; padding: 2px 7px; font-weight: 800; }
 
+    /* Bigger & centered unapplied badge */
     .status-pill {
       display: flex; align-items: center; justify-content: center; gap: 8px;
       flex: 1 1 100%; max-width: 440px; min-height: 54px; margin: 4px auto 0;
@@ -2701,7 +2698,7 @@ function renderAll() {
         <td>
           ${isScraped ? `<div><span class="badge-scraped">&#10024; Scraped URL Result</span></div>` : ""}
           <div class="job-row-top-header">
-            <button type="button" class="btn-row-close-topleft" data-action="close-jd-row" data-id="${esc(j.id)}" title="Dismiss role">&times;</button>
+            <button type="button" class="btn-row-close-topleft" data-action="close-jd-row" data-id="${esc(j.id)}">&times;</button>
             <a href="${esc(safeHref(j.applyUrl))}" target="_blank" rel="noopener" class="role-title">${esc(j.title)}</a>
           </div>
           <div class="meta">${esc(j.company)} &bull; ${esc(j.platform)}</div>
@@ -2801,14 +2798,6 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
     { match: "Stop Fetch", title: "Stop Active Fetch", desc: "Cancels remaining board fetches and displays only jobs fetched so far." },
     { match: "ATS:", title: "ATS Slider (0–100%)", desc: "Filters jobs by minimum ATS score and rescales ATS bars from 0% to 100%." },
     { match: "Reset Filters", title: "Reset Filters", desc: "Clears search, region, ATS slider, applied, and reply filters back to defaults." },
-    { match: "ATS Check", title: "ATS Gap Check", desc: "Compares the selected resume against JD skills and shows missing gaps." },
-    { match: "Upgrade Resume", title: "Resume Upgrade Tips", desc: "Suggests targeted skill bullets to boost ATS match for this role." },
-    { match: "Confirm Applied", title: "Confirm Application", desc: "Marks the job as Applied and logs it to the Excel tracker." },
-    { match: "Cover Note", title: "Copy Cover Note", desc: "Copies and previews the tailored cover note for this role." },
-    { match: "Company Reply", title: "Company Reply Status", desc: "Shows whether a matching inbox reply was detected for this company." },
-    { match: "Interview Prep", title: "Interview Prep", desc: "Generates STAR talking points and stage study links for this role." },
-    { match: "Test", title: "Interactive Mock Test", desc: "Opens a 4-stage practice test with model answers." },
-    { match: "JD", title: "JD Highlights", desc: "Summarizes key responsibilities and required skills from the JD." },
   ];
 
   const tipEl = document.createElement("div");
@@ -2819,12 +2808,8 @@ document.getElementById("posterCheckRepliesCta").onclick = async () => {
     const target = el.closest("button, a, select, label, [role='button'], .btn, .ats-slider-wrap");
     if (!target) return null;
     const text = (target.innerText || target.textContent || "").trim();
-    if (text) {
-      const matched = tipMap.find(item => text.toLowerCase().includes(item.match.toLowerCase()));
-      if (matched) return matched;
-    }
-    const titleAttr = (target.getAttribute("title") || target.getAttribute("aria-label") || "").trim();
-    return titleAttr ? { title: "Info", desc: titleAttr } : null;
+    if (!text) return null;
+    return tipMap.find(item => text.toLowerCase().includes(item.match.toLowerCase())) || null;
   }
 
   function positionTip(e) {
@@ -3330,6 +3315,7 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     print(f"[fetch-selected] {u}: {exc}", file=sys.stderr)
             with STATE_LOCK:
+                # Fetch Selected Sites replaces the active list with only the marked portal(s)
                 APP_STATE["jobs"] = found
                 APP_STATE["fetch_stopped"] = False
                 APP_STATE["fetch_current"] = f"Fetched {len(found)} role(s) from selected site(s)"
