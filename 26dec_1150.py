@@ -2764,9 +2764,9 @@ document.addEventListener("click", async (e) => {
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
       if (msgEl) msgEl.textContent = "Pro unlocked! Refreshing...";
+      window.__JH_PRO_UNLOCKED__ = true;
       document.getElementById("proPreviewModal")?.classList.remove("open");
-      if (typeof fetchState === "function") await fetchState();
-      else location.reload();
+      location.reload();
     } else {
       if (msgEl) msgEl.textContent = data.error || "Invalid, expired, or revoked code.";
     }
