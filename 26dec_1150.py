@@ -2777,6 +2777,32 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+
+window.__JH_FORCE_UNLOCK__ = async () => {
+  try {
+    const r = await fetch("/api/pro/status", { credentials: "same-origin" });
+    const j = await r.json().catch(() => ({}));
+    if (j && j.unlocked) {
+      window.__JH_PRO_UNLOCKED__ = true;
+      document.documentElement.dataset.proUnlocked = "1";
+      const m = document.getElementById("proPreviewModal");
+      if (m) { m.classList.remove("open"); m.style.display = "none"; }
+      return true;
+    }
+  } catch (_) {}
+  return false;
+};
+setInterval(() => {
+  if (window.__JH_PRO_UNLOCKED__ || document.documentElement.dataset.proUnlocked === "1") {
+    const m = document.getElementById("proPreviewModal");
+    if (m && (m.classList.contains("open") || m.style.display === "block")) {
+      m.classList.remove("open");
+      m.style.display = "none";
+    }
+  }
+}, 250);
+window.__JH_FORCE_UNLOCK__();
+
 async function fetchState() {
   const res = await fetch("/api/state", { cache: "no-store" });
   state = await res.json();
