@@ -133,6 +133,46 @@ load_local_env(os.path.join(APP_DIR, ".env"))
 
 PRO_CONTACT_EMAIL = os.getenv("PRO_CONTACT_EMAIL", "").strip()
 PRO_DISABLED_FOR_TESTING = False
+PRO_PREVIEW_ONLY = os.getenv("PRO_PREVIEW_ONLY", "1").strip().lower() in ("1", "true", "yes")
+
+def is_pro_preview_only() -> bool:
+    return PRO_PREVIEW_ONLY and not PRO_DISABLED_FOR_TESTING
+
+def build_pro_preview_html(feature_name: str, summary: str) -> str:
+    contact = PRO_CONTACT_EMAIL or "the JobHunter AI team"
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{html.escape(feature_name)} (Pro Preview) ? JobHunter AI</title>
+  <style>
+    body {{ font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 32px 16px; display: grid; place-items: center; min-height: 100vh; }}
+    .card {{ max-width: 640px; background: #1e293b; border: 2px solid #f7c64b; border-radius: 16px; padding: 28px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }}
+    .badge {{ display: inline-block; background: #f7c64b; color: #081a3b; font-weight: 900; font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 10px; }}
+    h1 {{ margin: 0 0 10px; font-size: 1.5rem; }}
+    p {{ color: #cbd5e1; line-height: 1.55; margin: 0 0 18px; }}
+    .preview-box {{ background: #0f172a; border: 1px dashed #475569; border-radius: 10px; padding: 14px; color: #94a3b8; font-size: 0.9rem; margin-bottom: 18px; }}
+    .actions {{ display: flex; gap: 10px; flex-wrap: wrap; }}
+    a {{ display: inline-block; padding: 10px 16px; border-radius: 8px; font-weight: 800; text-decoration: none; }}
+    .btn-gold {{ background: #f7c64b; color: #081a3b; }}
+    .btn-back {{ background: #334155; color: #f8fafc; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">Pro Feature ? Preview Only</span>
+    <h1>{html.escape(feature_name)}</h1>
+    <p>{html.escape(summary)}</p>
+    <div class="preview-box">Preview mode is active. Upgrade to <strong>JobHunter AI Pro</strong> to unlock full scheduling, live inbox reply scanning, full mock tests, and AI interview prep. Contact: <strong>{html.escape(contact)}</strong></div>
+    <div class="actions">
+      <a class="btn-back" href="/">&larr; Back to JobHunter AI</a>
+      <a class="btn-gold" href="mailto:{html.escape(PRO_CONTACT_EMAIL)}?subject=Upgrade%20to%20JobHunter%20AI%20Pro">Unlock Pro</a>
+    </div>
+  </div>
+</body>
+</html>"""
+
 CLEAN_START = os.getenv("CLEAN_START", "").strip().lower() in ("1", "true", "yes") or "--clean" in sys.argv
 
 DEFAULT_USER_CONFIG = {
@@ -892,7 +932,7 @@ def summarize_jd_bullets(raw_desc: str, matched_skills: list[dict] | None = None
         if len(s) < 24 or len(s) > 240:
             continue
         low = s.lower()
-        if any(skip in low for skip in ("equal opportunity", "eeo", "cookie", "privacy policy", "click here", "apply now")):
+        if any(skip in low for skip in ("equal opportunity", "eeo", "cookie", "privacy policy", "click here", "apply now", "criminal histories", "arrest or conviction", "fair chance", "e-verify", "revolutionize how the world interacts", "we use artificial intelligence (ai) to help")):
             continue
         if low[:45] in seen_norm:
             continue
@@ -1003,7 +1043,8 @@ def extract_jd_skills_and_requirements(job: dict) -> tuple[list[str], list[str],
     req_lines = []
     for part in re.split(r"(?<=[.!?])\s+|\s+[•▪●\-–]\s+", jd_text):
         s = part.strip(" -•▪●\t\r\n")
-        if 25 <= len(s) <= 210 and any(k in s.lower() for k in ("require", "qualif", "must have", "years", "degree", "experience in", "proficien", "certif", "skill")):
+        low_s = s.lower()
+        if not any(b in low_s for b in ("fair chance", "criminal histor", "arrest or conviction", "e-verify", "equal opportunity", "eeo", "revolutionize how the world")) and 25 <= len(s) <= 210 and any(k in low_s for k in ("require", "qualif", "must have", "years", "degree", "experience in", "proficien", "certif", "skill")):
             req_lines.append(s.rstrip("."))
     return core_jd_skills, top_jd_terms, req_lines[:6]
 
@@ -1506,8 +1547,11 @@ def check_company_email_replies(jobs: list[dict], user_cfg: dict) -> list[dict]:
 # 6. LIVE 10 JOB BOARDS FETCHERS (PARALLEL)
 # ==========================================
 def clean(text: str) -> str:
-    text = re.sub(r"<[^>]+>", " ", text or "")
-    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+    raw = html.unescape(text or "")
+    raw = re.sub(r"<[^>]+>", " ", raw)
+    raw = re.sub(r"&[a-zA-Z0-9#]+;", " ", raw)
+    raw = re.sub(r"\b(?:rgb\([^)]+\)|font-size|color)\b[^;\n]*", " ", raw, flags=re.I)
+    return re.sub(r"\s+", " ", html.unescape(raw)).strip()
 
 
 def from_remotive() -> list[dict]:
@@ -3176,7 +3220,10 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             body = load_offline_bytes()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         if path == "/privacy": return self._send_html(PRIVACY_HTML)
-        if path == "/calendar": return self._send_html(CALENDAR_HTML)
+        if path == "/calendar":
+            if is_pro_preview_only():
+                return self._send_html(build_pro_preview_html("Interview & Follow-Up Calendar", "Save interview reminders, track follow-up dates, and launch them directly in Google Calendar."))
+            return self._send_html(CALENDAR_HTML)
         if path == "/prep":
             qs = parse_qs(parsed.query)
             job_id = (qs.get("id") or [""])[0]
@@ -3185,6 +3232,9 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             with STATE_LOCK:
                 job = next((j for j in APP_STATE["jobs"] if j.get("id") == job_id), APP_STATE["jobs"][0] if APP_STATE["jobs"] else None)
                 cfg_snap = dict(USER_CONFIG_INTERNAL)
+            if is_pro_preview_only():
+                label = "Interactive Mock Test" if mode == "mock_test" else "AI Interview Prep"
+                return self._send_html(build_pro_preview_html(label, "Preview mode shows this Pro feature overview. Upgrade to unlock all 4 difficulty stages, full Q&A, and tailored STAR answers."))
             return self._send_html(render_prep_page_html(job, mode, cfg_snap, stage=stage_num)) if job else self._send_html("<h2>No job available yet.</h2>", status=404)
         if path.startswith("/resume/"):
             clean_name = os.path.basename(urllib.parse.unquote(path[len("/resume/"):]))
@@ -3349,8 +3399,13 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                 target = next((j for j in APP_STATE["jobs"] if j["id"] == data.get("id")), None)
                 cfg_snap = dict(USER_CONFIG_INTERNAL)
             if not target: return self._send_json({"ok": False}, status=404)
+            if is_pro_preview_only():
+                preview = "PRO PREVIEW ? Interview Prep\n\nUpgrade to JobHunter AI Pro to unlock full tailored STAR answers, all 4 difficulty stages, and study links.\n\nSample Question:\n? Tell me about your background and how it maps to " + target.get("title", "this role") + "."
+                return self._send_json({"ok": True, "pro_preview": True, "content": preview})
             return self._send_json({"ok": True, "content": build_job_prep_content(target, data.get("mode", "interview"), cfg_snap, stage=int(data.get("stage", 1)))})
         if path == "/api/check-replies":
+            if is_pro_preview_only():
+                return self._send_json({"ok": True, "pro_preview": True, "count": 0, "alerts": [], "message": "Pro Preview: Live Gmail company reply scanning is a Pro feature."})
             with STATE_LOCK: jobs_snap, cfg_snap = list(APP_STATE["jobs"]), dict(USER_CONFIG_INTERNAL)
             alerts = check_company_email_replies(jobs_snap, cfg_snap)
             with STATE_LOCK: APP_STATE["email_alerts"] = alerts
@@ -3418,27 +3473,33 @@ def run_server():
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(DEFAULT_RESUMES_DIR, exist_ok=True)
     auto_crop_white_border_icons((192, 512))
+    host = os.environ.get("HOST", "0.0.0.0").strip() or "0.0.0.0"
+    base_port = int(os.environ.get("PORT", "10000"))
     server = None
-    for port in [int(os.environ.get("PORT", "8000"))] + list(range(8001, 8020)):
+    for port in [base_port] + list(range(8001, 8020)):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), JobHunterHandler)
+            server = ThreadingHTTPServer((host, port), JobHunterHandler)
             break
         except OSError:
             continue
     if server is None:
-        raise RuntimeError("Could not bind HTTP server on any port 8000-8019.")
-    local_url = f"http://127.0.0.1:{server.server_address[1]}"
-    print(f"JobHunter AI running at {local_url} (Waiting for Fetch click)")
-    def _shutdown(signum, frame): threading.Thread(target=server.shutdown, daemon=True).start()
+        raise RuntimeError("Could not bind HTTP server on any port.")
+    bound_host, bound_port = server.server_address[0], server.server_address[1]
+    local_url = f"http://127.0.0.1:{bound_port}"
+    print(f"JobHunter AI running at {bound_host}:{bound_port} (local: {local_url}, Waiting for Fetch click)", flush=True)
+
+    def _shutdown(signum, frame):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
     signal.signal(signal.SIGINT, _shutdown)
-    if hasattr(signal, "SIGTERM"): signal.signal(signal.SIGTERM, _shutdown)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _shutdown)
     if os.environ.get("NO_BROWSER", "").strip() != "1":
         threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
     try:
         server.serve_forever(poll_interval=0.3)
     finally:
         server.server_close()
-
 
 if __name__ == "__main__":
     run_server()
