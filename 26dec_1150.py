@@ -2696,6 +2696,7 @@ function ensureFetchedJobsAreVisible() {
 }
 
 function isProPreviewMode() {
+  if (window.__JH_PRO_UNLOCKED__ || document.documentElement.dataset.proUnlocked === "1") return false;
   return Boolean(state && state.pro_preview_only);
 }
 
@@ -2808,26 +2809,41 @@ window.__JH_LAST_PRO_ACTION__ = null;
 (function () {
   const origOpen = window.openProPreviewModal;
   if (typeof origOpen === "function" && !origOpen.__jhWrapped) {
-    const wrapped = async function (featureName, jobId, ...rest) {
-      window.__JH_LAST_PRO_ACTION__ = { featureName, jobId, rest };
-      try {
-        const r = await fetch("/api/pro/status", { credentials: "same-origin" });
-        const j = await r.json().catch(() => ({}));
-        if (j && j.unlocked) {
-          window.__JH_PRO_UNLOCKED__ = true;
-          if (featureName && /test/i.test(featureName) && typeof openTestModal === "function") {
-            return openTestModal(jobId);
+    const wrapped = async function (featureName, job) {
+      window.__JH_LAST_PRO_ACTION__ = { featureName, job };
+      let unlocked = Boolean(window.__JH_PRO_UNLOCKED__ || document.documentElement.dataset.proUnlocked === "1");
+      if (!unlocked) {
+        try {
+          const r = await fetch("/api/pro/status", { credentials: "same-origin" });
+          const j = await r.json().catch(() => ({}));
+          if (j && j.unlocked) {
+            unlocked = true;
+            window.__JH_PRO_UNLOCKED__ = true;
+            document.documentElement.dataset.proUnlocked = "1";
           }
-          if (featureName && /reply|email|mail/i.test(featureName) && typeof openReplyModal === "function") {
-            return openReplyModal(jobId);
-          }
-          if (featureName && /ats/i.test(featureName) && typeof openAtsModal === "function") {
-            return openAtsModal(jobId);
+        } catch (_) {}
+      }
+      if (unlocked) {
+        const jid = job && job.id ? encodeURIComponent(job.id) : "";
+        if (featureName && /test/i.test(featureName) && jid) {
+          window.open(`/prep?id=${jid}&mode=mock_test&stage=1`, "_blank", "noopener");
+          return;
+        }
+        if (featureName && /reply|email|mail/i.test(featureName) && job) {
+          const alerts = Array.isArray(state.email_alerts) ? state.email_alerts : [];
+          const match = alerts.find(a => (a.company || "").toLowerCase().includes((job.company || "").toLowerCase()));
+          if (match) {
+            const subj = encodeURIComponent("Re: " + (match.subject || job.title || ""));
+            const mailto = match.from ? `mailto:${match.from}?subject=${subj}` : "";
+            openInfoModal(`Company Reply ? ${job.company}`, `Company Reply: Yes (Recd)\nFrom: ${match.from || ""}\nSubject: ${match.subject || ""}\nDate: ${match.date || ""}`, mailto);
+          } else {
+            openInfoModal(`Company Reply ? ${job.company}`, `Company Reply: No\nNo reply email detected yet from ${job.company}.`);
           }
           return;
         }
-      } catch (_) {}
-      return origOpen.apply(this, [featureName, jobId, ...rest]);
+        return;
+      }
+      return origOpen.apply(this, arguments);
     };
     wrapped.__jhWrapped = true;
     window.openProPreviewModal = wrapped;
