@@ -2700,6 +2700,8 @@ function isProPreviewMode() {
 }
 
 function openProPreviewModal(featureName, job) {
+  if (window.__JH_PRO_UNLOCKED__ || window.__JH_PRO_CHECKING__) return;
+
   const role = job ? `${job.title} (${job.company})` : "Selected Role";
   const contact = (state && state.pro_contact_email) || "rajashkavi@gmail.com";
   const samples = {
