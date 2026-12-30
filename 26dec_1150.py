@@ -173,7 +173,9 @@ def _verify_pass_cookie(cookie_val: str) -> bool:
 
 PRO_PREVIEW_ONLY = os.getenv("PRO_PREVIEW_ONLY", "1").strip().lower() in ("1", "true", "yes")
 
-def is_pro_preview_only() -> bool:
+def is_pro_preview_only(handler=None) -> bool:
+    if handler is not None and _request_has_pro_pass(handler):
+        return False
     return PRO_PREVIEW_ONLY and not PRO_DISABLED_FOR_TESTING
 
 def build_pro_preview_html(feature_name: str, summary: str) -> str:
@@ -3469,8 +3471,10 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             body = load_offline_bytes()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         if path == "/privacy": return self._send_html(PRIVACY_HTML)
+        if path == "/api/pro/status":
+            return self._send_json({"ok": True, "unlocked": _request_has_pro_pass(self)})
         if path == "/calendar":
-            if is_pro_preview_only():
+            if is_pro_preview_only(self):
                 return self._send_html(build_pro_preview_html("Interview & Follow-Up Calendar", "Save interview reminders, track follow-up dates, and launch them directly in Google Calendar."))
             return self._send_html(CALENDAR_HTML)
         if path == "/prep":
@@ -3481,7 +3485,7 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             with STATE_LOCK:
                 job = next((j for j in APP_STATE["jobs"] if j.get("id") == job_id), APP_STATE["jobs"][0] if APP_STATE["jobs"] else None)
                 cfg_snap = dict(USER_CONFIG_INTERNAL)
-            if is_pro_preview_only():
+            if is_pro_preview_only(self):
                 label = "Interactive Mock Test" if mode == "mock_test" else "AI Interview Prep"
                 return self._send_html(build_pro_preview_html(label, "Preview mode shows this Pro feature overview. Upgrade to unlock all 4 difficulty stages, full Q&A, and tailored STAR answers."))
             return self._send_html(render_prep_page_html(job, mode, cfg_snap, stage=stage_num)) if job else self._send_html("<h2>No job available yet.</h2>", status=404)
@@ -3508,7 +3512,7 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                     "available_resumes": list_user_resumes(USER_CONFIG_INTERNAL.get("resumes_dir", "")),
                     "filed_sites": dict(APP_STATE["filed_sites"]), "custom_sites": list(APP_STATE["custom_sites"]),
                     "curated_portals": list(APP_STATE["curated_portals"]),
-                    "pro_preview_only": bool(PRO_PREVIEW_ONLY and not PRO_DISABLED_FOR_TESTING),
+                    "pro_preview_only": is_pro_preview_only(self),
                     "pro_contact_email": PRO_CONTACT_EMAIL,
                     "jobs": list(APP_STATE["jobs"]),
                     "email_alerts": list(APP_STATE["email_alerts"]), "fetching_boards": APP_STATE["fetching_boards"],
@@ -3651,12 +3655,12 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                 target = next((j for j in APP_STATE["jobs"] if j["id"] == data.get("id")), None)
                 cfg_snap = dict(USER_CONFIG_INTERNAL)
             if not target: return self._send_json({"ok": False}, status=404)
-            if is_pro_preview_only():
+            if is_pro_preview_only(self):
                 preview = "PRO PREVIEW ? Interview Prep\n\nUpgrade to JobHunter AI Pro to unlock full tailored STAR answers, all 4 difficulty stages, and study links.\n\nSample Question:\n? Tell me about your background and how it maps to " + target.get("title", "this role") + "."
                 return self._send_json({"ok": True, "pro_preview": True, "content": preview})
             return self._send_json({"ok": True, "content": build_job_prep_content(target, data.get("mode", "interview"), cfg_snap, stage=int(data.get("stage", 1)))})
         if path == "/api/check-replies":
-            if is_pro_preview_only():
+            if is_pro_preview_only(self):
                 return self._send_json({"ok": True, "pro_preview": True, "count": 0, "alerts": [], "message": "Pro Preview: Live Gmail company reply scanning is a Pro feature."})
             with STATE_LOCK: jobs_snap, cfg_snap = list(APP_STATE["jobs"]), dict(USER_CONFIG_INTERNAL)
             alerts = check_company_email_replies(jobs_snap, cfg_snap)
