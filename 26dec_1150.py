@@ -2740,7 +2740,7 @@ function openProPreviewModal(featureName, job) {
   document.getElementById("proSample2").textContent = arr[1];
   document.getElementById("proSample3").textContent = `${arr[2]} Send email to ${contact} to unlock all features for Rs 99 only. UPI will be sent to only those who like to avail full features.`;
   const subBtn = document.getElementById("proSubscribeMailBtn");
-  subBtn.textContent = `Subscribe (Rs 99) ? ${contact}`;
+  subBtn.textContent = `Subscribe (Rs 99) - ${contact}`;
   subBtn.href = `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent("JobHunter AI Pro (Rs 99) - " + featureName)}`;
   document.getElementById("proPreviewModal").classList.add("open");
 }
@@ -3626,6 +3626,30 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": True, "jobs_found": len(found)})
             except Exception as exc:
                 return self._send_json({"ok": False, "error": str(exc)}, status=500)
+        if path == "/api/pro/unlock":
+            code = str((data or {}).get("code", "")).strip()
+            passes = _load_pro_passes()
+            meta = passes.get(code)
+            now_ts = int(_time.time())
+            valid = (
+                isinstance(meta, dict)
+                and not meta.get("revoked")
+                and int(meta.get("expires_at", 0) or 0) > now_ts
+            )
+            if not valid:
+                return self._send_json({"ok": False, "error": "Invalid, expired, or revoked code."}, status=403)
+            exp_ts = int(meta.get("expires_at", now_ts + 30 * 86400))
+            signed = _sign_pass(code, exp_ts)
+            max_age = max(60, exp_ts - now_ts)
+            cookie_hdr = f"{PRO_COOKIE_NAME}={signed}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax; Secure"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Set-Cookie", cookie_hdr)
+            payload = _json.dumps({"ok": True, "expires_at": exp_ts}).encode("utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         self._send_json({"ok": False, "error": "Unknown endpoint"}, status=404)
 
     def do_DELETE(self) -> None:
