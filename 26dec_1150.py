@@ -133,6 +133,44 @@ load_local_env(os.path.join(APP_DIR, ".env"))
 
 PRO_CONTACT_EMAIL = os.getenv("PRO_CONTACT_EMAIL", "").strip()
 PRO_DISABLED_FOR_TESTING = False
+import json as _json, hmac as _hmac, hashlib as _hashlib, time as _time
+PRO_PASS_SECRET = os.getenv("PRO_PASS_SECRET", "change-me-in-render-env").strip()
+PRO_PASSES_JSON = os.getenv("PRO_PASSES_JSON", "{}").strip()
+PRO_COOKIE_NAME = "jh_pro_pass"
+
+def _load_pro_passes():
+    try:
+        data = _json.loads(PRO_PASSES_JSON or "{}")
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def _sign_pass(code: str, exp_ts: int) -> str:
+    msg = f"{code}:{exp_ts}".encode("utf-8")
+    sig = _hmac.new(PRO_PASS_SECRET.encode("utf-8"), msg, _hashlib.sha256).hexdigest()
+    return f"{code}.{exp_ts}.{sig}"
+
+def _verify_pass_cookie(cookie_val: str) -> bool:
+    if not cookie_val or cookie_val.count(".") != 2:
+        return False
+    code, exp_s, sig = cookie_val.split(".", 2)
+    try:
+        exp_ts = int(exp_s)
+    except ValueError:
+        return False
+    if exp_ts < int(_time.time()):
+        return False
+    expected = _sign_pass(code, exp_ts).split(".", 2)[2]
+    if not _hmac.compare_digest(sig, expected):
+        return False
+    passes = _load_pro_passes()
+    meta = passes.get(code)
+    if not isinstance(meta, dict):
+        return False
+    if meta.get("revoked"):
+        return False
+    return True
+
 PRO_PREVIEW_ONLY = os.getenv("PRO_PREVIEW_ONLY", "1").strip().lower() in ("1", "true", "yes")
 
 def is_pro_preview_only() -> bool:
@@ -1911,6 +1949,14 @@ def ai_scrape_custom_url(target_url: str, user_cfg: dict, newly_scraped: bool = 
 # 8. APP STATE & 10-BOARD PARALLEL WORKER
 # ==========================================
 INITIAL_CFG = load_user_config()
+def _request_has_pro_pass(handler) -> bool:
+    cookie_hdr = handler.headers.get("Cookie", "")
+    for part in cookie_hdr.split(";"):
+        part = part.strip()
+        if part.startswith(PRO_COOKIE_NAME + "="):
+            return _verify_pass_cookie(part.split("=", 1)[1].strip())
+    return False
+
 APP_STATE = {
     "user_config": dict(INITIAL_CFG),
     "available_resumes": list_user_resumes(INITIAL_CFG["resumes_dir"]),
@@ -2556,7 +2602,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="pro-lock-box">
       <div class="pro-tier-lbl" style="color:#f7c64b;">3. Subscription Required</div>
-      <div id="proSample3">Send email to rajashkavi@gmail.com to unlock all features for Rs 99 only. UPI will be sent to only those who like to avail full features.</div>
+      <div id="proSample3">Rs 99 initial subscription, then Rs 10/month renewal (1 individual user only?no multi-client/resume sharing). Email rajashkavi@gmail.com for UPI & unlock code.</div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;">
       <a id="proSubscribeMailBtn" href="mailto:rajashkavi@gmail.com?subject=JobHunter%20AI%20Pro%20Subscription%20(Rs%2099)" class="btn btn-amber">&#9993;&#65039; Subscribe (Rs 99)</a>
