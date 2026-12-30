@@ -2342,7 +2342,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           <div class="campaign-points"><span>Decode JD</span><span>Skill test</span><span>AI interview prep</span></div>
           <div class="campaign-actions">
             <a class="campaign-btn gold" href="#jobResultsSection">Choose a Job &amp; Prepare &rarr;</a>
-            <a class="campaign-btn calendar" href="/calendar" target="_blank" rel="noopener">&#128197; Calendar Page &#8599;</a>
+            <a class="campaign-btn calendar" id="posterCalendarBtn" href="/calendar" target="_blank" rel="noopener">&#128197; Calendar Page &#8599;</a>
             <button class="campaign-btn secondary-gold" type="button" id="posterCheckRepliesCta">Check Company Replies</button>
           </div>
           <span class="campaign-footnote">JD, Test and Interview Prep actions are available on each listed job.</span>
@@ -2532,6 +2532,38 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<style>
+  .pro-preview-banner { background:#fef3c7; border:1.5px solid #f59e0b; color:#78350f; border-radius:10px; padding:12px 14px; font-weight:800; margin-bottom:12px; }
+  .pro-tier-card { border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:10px; background:#f8fafc; }
+  .pro-tier-lbl { font-size:0.75rem; font-weight:900; text-transform:uppercase; color:#1d4ed8; margin-bottom:4px; }
+  .pro-blur { filter:blur(5px); user-select:none; pointer-events:none; opacity:0.75; }
+  .pro-lock-box { background:#0f172a; color:#fde68a; border:1px solid #f7c64b; border-radius:10px; padding:12px 14px; font-weight:700; }
+</style>
+<div class="modal-backdrop" id="proPreviewModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3 id="proModalTitle">Pro Feature Preview</h3>
+      <button type="button" class="btn btn-outline" data-close="proPreviewModal">&times;</button>
+    </div>
+    <div class="pro-preview-banner">This is a Pro feature. Only a preview is available right now?the full feature will unlock once you subscribe.</div>
+    <div class="pro-tier-card">
+      <div class="pro-tier-lbl">1. Free Sample</div>
+      <div id="proSample1"></div>
+    </div>
+    <div class="pro-tier-card">
+      <div class="pro-tier-lbl">2. Blurred Preview</div>
+      <div class="pro-blur" id="proSample2"></div>
+    </div>
+    <div class="pro-lock-box">
+      <div class="pro-tier-lbl" style="color:#f7c64b;">3. Subscription Required</div>
+      <div id="proSample3">Send email to rajashkavi@gmail.com to unlock all features for Rs 99 only. UPI will be sent to only those who like to avail full features.</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;">
+      <a id="proSubscribeMailBtn" href="mailto:rajashkavi@gmail.com?subject=JobHunter%20AI%20Pro%20Subscription%20(Rs%2099)" class="btn btn-amber">&#9993;&#65039; Subscribe (Rs 99)</a>
+      <button type="button" class="btn btn-dark" data-close="proPreviewModal">Close</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -2614,6 +2646,56 @@ function ensureFetchedJobsAreVisible() {
     document.getElementById("replyReceivedToggle").checked = false;
     document.getElementById("unappliedOnlyToggle").checked = false;
   }
+}
+
+function isProPreviewMode() {
+  return Boolean(state && state.pro_preview_only);
+}
+
+function openProPreviewModal(featureName, job) {
+  const role = job ? `${job.title} (${job.company})` : "Selected Role";
+  const contact = (state && state.pro_contact_email) || "rajashkavi@gmail.com";
+  const samples = {
+    "Calendar Page": [
+      `Reminder 1 (Free): Follow up on ${role} in 48 hours via Google Calendar.`,
+      `Reminder 2 (Blurred): Automated 2-round interview prep block + recruiter SLA alert.`,
+      `Unlock full calendar scheduling, reminders, and export for Rs 99.`
+    ],
+    "Company Reply": [
+      `Reply Check 1 (Free): Matches inbox sender domains against ${role}.`,
+      `Reply Check 2 (Blurred): Thread sentiment, interview invite detection, one-click draft.`,
+      `Unlock live Gmail reply monitoring and alerts for Rs 99.`
+    ],
+    "Test": [
+      `Q1 (Free): Walk through your core workflow & validation checks for ${role}.`,
+      `Q2 (Blurred): Root-cause RCA scenario + model answer rubric + score tracking.`,
+      `Unlock all 4 stages & full interactive mock tests for Rs 99.`
+    ],
+    "Interview Prep": [
+      `Prompt 1 (Free): STAR story mapping your top achievement to ${role}.`,
+      `Prompt 2 (Blurred): Hiring-manager follow-ups, edge cases, and 30-60-90 day plan.`,
+      `Unlock full AI interview prep & study guides for Rs 99.`
+    ],
+    "Upgrade Resume": [
+      `Tip 1 (Free): Add measurable KPI impact bullets aligned to ${role}.`,
+      `Tip 2 (Blurred): Keyword injection map + ATS section rewrites for missing skills.`,
+      `Unlock full resume upgrade suggestions for Rs 99.`
+    ],
+    "ATS Check": [
+      `Check 1 (Free): Top skill coverage snapshot for ${role}.`,
+      `Check 2 (Blurred): Full JD requirement gap table + exact missing keyword list.`,
+      `Unlock full ATS gap analysis for Rs 99.`
+    ]
+  };
+  const arr = samples[featureName] || samples["ATS Check"];
+  document.getElementById("proModalTitle").textContent = `${featureName} ? Pro Preview`;
+  document.getElementById("proSample1").textContent = arr[0];
+  document.getElementById("proSample2").textContent = arr[1];
+  document.getElementById("proSample3").textContent = `${arr[2]} Send email to ${contact} to unlock all features for Rs 99 only. UPI will be sent to only those who like to avail full features.`;
+  const subBtn = document.getElementById("proSubscribeMailBtn");
+  subBtn.textContent = `Subscribe (Rs 99) ? ${contact}`;
+  subBtn.href = `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent("JobHunter AI Pro (Rs 99) - " + featureName)}`;
+  document.getElementById("proPreviewModal").classList.add("open");
 }
 
 async function fetchState() {
@@ -2851,9 +2933,11 @@ function renderAll() {
 
 // Event bindings
 document.getElementById("appFeaturesBtn").onclick = () => document.getElementById("featuresModal").classList.add("open");
+document.getElementById("posterCalendarBtn").onclick = e => { if (isProPreviewMode()) { e.preventDefault(); openProPreviewModal("Calendar Page", (state.jobs || [])[0] || null); } };
 document.getElementById("openProfileModalBtn").onclick = () => { populateProfileModalInputs(); document.getElementById("profileModal").classList.add("open"); };
 document.getElementById("posterExcelCta").onclick = async () => { await fetch("/api/open-excel", { method: "POST", body: "{}" }); showToast("Excel tracker opened!"); };
 document.getElementById("posterAtsCta").onclick = async () => {
+  if (isProPreviewMode()) return openProPreviewModal("ATS Check", (state.jobs || [])[0] || null);
   if (!state.jobs.length) return showToast("Fetch jobs first to run ATS Check.");
   const first = state.jobs[0];
   document.getElementById(`row-${first.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2861,6 +2945,7 @@ document.getElementById("posterAtsCta").onclick = async () => {
   if (d.ok) openInfoModal(`ATS Check — ${d.role}`, `Resume: ${d.resume_file}\nScore: ${Number(d.ats_score).toFixed(1)}%\nMissing (${d.missing_skills_count}): ${(d.missing_skills || []).join(", ")}`);
 };
 document.getElementById("posterCheckRepliesCta").onclick = async () => {
+  if (isProPreviewMode()) return openProPreviewModal("Company Reply", (state.jobs || [])[0] || null);
   const btn = document.getElementById("posterCheckRepliesCta");
   btn.disabled = true; btn.textContent = "Checking...";
   try {
@@ -3098,10 +3183,15 @@ document.getElementById("jobsBody").addEventListener("click", async e => {
   if (action === "close-jd-row") {
     state.jobs = state.jobs.filter(j => j.id !== job.id); renderAll();
     await fetch("/api/dismiss-job", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id }) });
+  } else if (action === "calendar") {
+    if (isProPreviewMode()) return openProPreviewModal("Calendar Page", job);
+    window.open(`/calendar?title=${encodeURIComponent("Interview: " + job.title + " ? " + job.company)}`, "_blank", "noopener");
   } else if (action === "ats-check") {
+    if (isProPreviewMode()) return openProPreviewModal("ATS Check", job);
     const d = await (await fetch("/api/ats-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id, resume_file: job.resumeFile || "" }) })).json();
     if (d.ok) openInfoModal(`ATS Check — ${d.role}`, `Resume: ${d.resume_file}\nATS Score: ${Number(d.ats_score).toFixed(1)}%\n\nMissing Skills (${d.missing_skills_count}):\n• ${(d.missing_skills || []).join("\n• ") || "None"}\n\nMatched Skills:\n• ${(d.present_skills || []).join(", ") || "None"}`);
   } else if (action === "upgrade-resume") {
+    if (isProPreviewMode()) return openProPreviewModal("Upgrade Resume", job);
     const d = await (await fetch("/api/suggest-resume-upgrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id, resume_file: job.resumeFile || "" }) })).json();
     if (d.ok) openInfoModal(`Resume Upgrade Suggestions — ${d.role}`, `Resume: ${d.resume_file}\nCurrent ATS: ${Number(d.ats_score).toFixed(1)}%\n\n${d.suggestions}`);
   } else if (action === "apply") {
@@ -3123,6 +3213,7 @@ document.getElementById("jobsBody").addEventListener("click", async e => {
     await copyTextSafe(job.coverNote || "");
     openInfoModal(`Cover Note — ${job.title}`, job.coverNote || "");
   } else if (action === "reply-email") {
+    if (isProPreviewMode()) return openProPreviewModal("Company Reply", job);
     const a = getMatchingReplyAlert(job);
     if (a) {
       openInfoModal(`Company Reply — ${job.company}`, `Company Reply: Yes (Recd)\nFrom: ${a.from}\nSubject: ${a.subject}\nDate: ${a.date}`, buildMailtoReply(a));
@@ -3133,8 +3224,10 @@ document.getElementById("jobsBody").addEventListener("click", async e => {
     const d = await (await fetch("/api/jd-bullets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id }) })).json();
     openInfoModal(`JD Highlights — ${job.title}`, d.bullets || "");
   } else if (action === "mock_test") {
+    if (isProPreviewMode()) return openProPreviewModal("Test", job);
     window.open(`/prep?id=${encodeURIComponent(job.id)}&mode=mock_test&stage=1`, "_blank", "noopener");
   } else if (action === "interview") {
+    if (isProPreviewMode()) return openProPreviewModal("Interview Prep", job);
     const d = await (await fetch("/api/job-prep", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id, mode: "interview", stage: 1 }) })).json();
     openInfoModal(`Interview Prep — ${job.title}`, d.content || "");
   } else if (action === "autofill-prompt") {
@@ -3258,7 +3351,10 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                     "user_config": dict(USER_CONFIG_INTERNAL),
                     "available_resumes": list_user_resumes(USER_CONFIG_INTERNAL.get("resumes_dir", "")),
                     "filed_sites": dict(APP_STATE["filed_sites"]), "custom_sites": list(APP_STATE["custom_sites"]),
-                    "curated_portals": list(APP_STATE["curated_portals"]), "jobs": list(APP_STATE["jobs"]),
+                    "curated_portals": list(APP_STATE["curated_portals"]),
+                    "pro_preview_only": bool(PRO_PREVIEW_ONLY and not PRO_DISABLED_FOR_TESTING),
+                    "pro_contact_email": PRO_CONTACT_EMAIL,
+                    "jobs": list(APP_STATE["jobs"]),
                     "email_alerts": list(APP_STATE["email_alerts"]), "fetching_boards": APP_STATE["fetching_boards"],
                     "fetch_stopped": APP_STATE["fetch_stopped"], "fetch_progress": APP_STATE["fetch_progress"],
                     "fetch_done": APP_STATE["fetch_done"], "fetch_total": APP_STATE["fetch_total"],
