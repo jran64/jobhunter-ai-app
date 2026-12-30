@@ -2591,7 +2591,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <h3 id="proModalTitle">Pro Feature Preview</h3>
       <button type="button" class="btn btn-outline" data-close="proPreviewModal">&times;</button>
     </div>
-    <div class="pro-preview-banner">This is a Pro feature. Only a preview is available right now?the full feature will unlock once you subscribe.</div>
+    <div class="pro-preview-banner">This is a Pro feature. Only a preview is available right now - the full feature will unlock once you subscribe.</div>
     <div class="pro-tier-card">
       <div class="pro-tier-lbl">1. Free Sample</div>
       <div id="proSample1"></div>
@@ -2605,6 +2605,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div id="proSample3">Rs 99 initial subscription, then Rs 10/month renewal (1 individual user only?no multi-client/resume sharing). Email rajashkavi@gmail.com for UPI & unlock code.</div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:14px;">
+      <div id="proUnlockBox" style="display:flex;gap:8px;flex-wrap:wrap;width:100%;margin:10px 0 6px;"><input id="proCodeInput" type="text" placeholder="Enter Pro unlock code (e.g. JH-9012)" style="flex:1;min-width:200px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;" /><button type="button" id="proUnlockBtn" class="btn btn-primary">Unlock Pro</button><div id="proUnlockMsg" style="width:100%;font-size:0.85rem;font-weight:700;color:#0f172a;"></div></div>
       <a id="proSubscribeMailBtn" href="mailto:rajashkavi@gmail.com?subject=JobHunter%20AI%20Pro%20Subscription%20(Rs%2099)" class="btn btn-amber">&#9993;&#65039; Subscribe (Rs 99)</a>
       <button type="button" class="btn btn-dark" data-close="proPreviewModal">Close</button>
     </div>
@@ -2743,6 +2744,36 @@ function openProPreviewModal(featureName, job) {
   subBtn.href = `mailto:${encodeURIComponent(contact)}?subject=${encodeURIComponent("JobHunter AI Pro (Rs 99) - " + featureName)}`;
   document.getElementById("proPreviewModal").classList.add("open");
 }
+
+
+document.addEventListener("click", async (e) => {
+  if (!e.target || e.target.id !== "proUnlockBtn") return;
+  const code = (document.getElementById("proCodeInput")?.value || "").trim();
+  const msgEl = document.getElementById("proUnlockMsg");
+  if (!code) {
+    if (msgEl) msgEl.textContent = "Please enter your unlock code.";
+    return;
+  }
+  if (msgEl) msgEl.textContent = "Verifying...";
+  try {
+    const res = await fetch("/api/pro/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      if (msgEl) msgEl.textContent = "Pro unlocked! Refreshing...";
+      document.getElementById("proPreviewModal")?.classList.remove("open");
+      if (typeof fetchState === "function") await fetchState();
+      else location.reload();
+    } else {
+      if (msgEl) msgEl.textContent = data.error || "Invalid, expired, or revoked code.";
+    }
+  } catch (err) {
+    if (msgEl) msgEl.textContent = "Network error while verifying code.";
+  }
+});
 
 async function fetchState() {
   const res = await fetch("/api/state", { cache: "no-store" });
