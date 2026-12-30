@@ -3376,6 +3376,10 @@ document.getElementById("jobsBody").addEventListener("click", async e => {
     const d = await (await fetch("/api/jd-bullets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id }) })).json();
     openInfoModal(`JD Highlights — ${job.title}`, d.bullets || "");
   } else if (action === "mock_test") {
+    if (window.__JH_PRO_UNLOCKED__ || document.documentElement.dataset.proUnlocked === "1") {
+      window.open(`/prep?id=${encodeURIComponent(job.id)}&mode=mock_test&stage=1`, "_blank", "noopener");
+      return;
+    }
     if (isProPreviewMode()) return openProPreviewModal("Test", job);
     window.open(`/prep?id=${encodeURIComponent(job.id)}&mode=mock_test&stage=1`, "_blank", "noopener");
   } else if (action === "interview") {
