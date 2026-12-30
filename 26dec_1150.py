@@ -2737,7 +2737,7 @@ function openProPreviewModal(featureName, job) {
     ]
   };
   const arr = samples[featureName] || samples["ATS Check"];
-  document.getElementById("proModalTitle").textContent = `${featureName} ? Pro Preview`;
+  document.getElementById("proModalTitle").textContent = `${featureName} - Pro Preview`;
   document.getElementById("proSample1").textContent = arr[0];
   document.getElementById("proSample2").textContent = arr[1];
   document.getElementById("proSample3").textContent = `${arr[2]} Send email to ${contact} to unlock all features for Rs 99 only. UPI will be sent to only those who like to avail full features.`;
@@ -2802,6 +2802,37 @@ setInterval(() => {
   }
 }, 250);
 window.__JH_FORCE_UNLOCK__();
+
+
+window.__JH_LAST_PRO_ACTION__ = null;
+(function () {
+  const origOpen = window.openProPreviewModal;
+  if (typeof origOpen === "function" && !origOpen.__jhWrapped) {
+    const wrapped = async function (featureName, jobId, ...rest) {
+      window.__JH_LAST_PRO_ACTION__ = { featureName, jobId, rest };
+      try {
+        const r = await fetch("/api/pro/status", { credentials: "same-origin" });
+        const j = await r.json().catch(() => ({}));
+        if (j && j.unlocked) {
+          window.__JH_PRO_UNLOCKED__ = true;
+          if (featureName && /test/i.test(featureName) && typeof openTestModal === "function") {
+            return openTestModal(jobId);
+          }
+          if (featureName && /reply|email|mail/i.test(featureName) && typeof openReplyModal === "function") {
+            return openReplyModal(jobId);
+          }
+          if (featureName && /ats/i.test(featureName) && typeof openAtsModal === "function") {
+            return openAtsModal(jobId);
+          }
+          return;
+        }
+      } catch (_) {}
+      return origOpen.apply(this, [featureName, jobId, ...rest]);
+    };
+    wrapped.__jhWrapped = true;
+    window.openProPreviewModal = wrapped;
+  }
+})();
 
 async function fetchState() {
   const res = await fetch("/api/state", { cache: "no-store" });
