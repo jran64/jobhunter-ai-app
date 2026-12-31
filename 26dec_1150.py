@@ -134,6 +134,12 @@ load_local_env(os.path.join(APP_DIR, ".env"))
 PRO_CONTACT_EMAIL = os.getenv("PRO_CONTACT_EMAIL", "").strip()
 PRO_DISABLED_FOR_TESTING = False
 import json as _json, hmac as _hmac, hashlib as _hashlib, time as _time
+
+from pwa_twa_patch import (
+    PWA_HEAD_SNIPPET,
+    register_flask_pwa_routes,
+    try_handle_pwa_http_handler,
+)
 PRO_PASS_SECRET = os.getenv("PRO_PASS_SECRET", "change-me-in-render-env").strip()
 PRO_PASSES_JSON = os.getenv("PRO_PASSES_JSON", "{}").strip()
 PRO_COOKIE_NAME = "jh_pro_pass"
