@@ -1,0 +1,14 @@
+﻿[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jobhunterai.app",
+      "sha256_cert_fingerprints": [
+        "< 76:82:77:B6:7D:DA:BF:EA:F0:E6:1A:75:8A:87:57:D0:3B:0B:08:58:9
+2:6B:D7:1E:E4:7C:77:45:02:BA:9D:7B
+>"
+      ]
+    }
+  }
+]
