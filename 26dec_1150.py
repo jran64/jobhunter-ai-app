@@ -618,14 +618,14 @@ def resolve_assetlinks_bytes() -> bytes:
     env_json = os.environ.get("ASSETLINKS_JSON", "").strip()
     if env_json:
         return env_json.encode("utf-8")
-    pkg = os.environ.get("TWA_PACKAGE_NAME", "com.jobhunterai.app").strip() or "com.jobhunterai.app"
+    env_pkg = os.environ.get("TWA_PACKAGE_NAME", "com.jobhunterai.app").strip() or "com.jobhunterai.app"
     fps_raw = os.environ.get("TWA_SHA256_CERT_FINGERPRINTS", "76:82:77:B6:7D:DA:BF:EA:F0:E6:1A:75:8A:87:57:D0:3B:0B:08:58:92:6B:D7:1E:E4:7C:77:45:02:BA:9D:7B").strip()
     fps = [fp.strip() for fp in fps_raw.split(",") if fp.strip()] or ["76:82:77:B6:7D:DA:BF:EA:F0:E6:1A:75:8A:87:57:D0:3B:0B:08:58:92:6B:D7:1E:E4:7C:77:45:02:BA:9D:7B"]
     payload = [{
         "relation": ["delegate_permission/common.handle_all_urls"],
         "target": {
             "namespace": "android_app",
-            "package_name": pkg,
+            "package_name": env_pkg,
             "sha256_cert_fingerprints": fps,
         },
     }]
