@@ -600,18 +600,36 @@ ASHBY_BOARDS = {
 # 3. PWA, ICON & STORE ASSET HELPERS
 # ==========================================
 def resolve_assetlinks_bytes() -> bytes:
-    for candidate in (ASSETLINKS_PRIMARY, ASSETLINKS_ROOT):
-        if os.path.isfile(candidate):
+    candidates = [
+        "/app/static/.well-known/assetlinks.json",
+        "static/.well-known/assetlinks.json",
+    ]
+    if "ASSETLINKS_PRIMARY" in globals() and ASSETLINKS_PRIMARY:
+        candidates.insert(0, ASSETLINKS_PRIMARY)
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
             try:
                 with open(candidate, "rb") as f:
                     content = f.read().strip()
-                    if content:
+                    if content and content != b"[]":
                         return content
             except Exception:
                 pass
-    return b"[]"
-
-
+    env_json = os.environ.get("ASSETLINKS_JSON", "").strip()
+    if env_json:
+        return env_json.encode("utf-8")
+    pkg = os.environ.get("TWA_PACKAGE_NAME", "com.jobhunterai.app").strip() or "com.jobhunterai.app"
+    fps_raw = os.environ.get("TWA_SHA256_CERT_FINGERPRINTS", "76:82:77:B6:7D:DA:BF:EA:F0:E6:1A:75:8A:87:57:D0:3B:0B:08:58:92:6B:D7:1E:E4:7C:77:45:02:BA:9D:7B").strip()
+    fps = [fp.strip() for fp in fps_raw.split(",") if fp.strip()] or ["76:82:77:B6:7D:DA:BF:EA:F0:E6:1A:75:8A:87:57:D0:3B:0B:08:58:92:6B:D7:1E:E4:7C:77:45:02:BA:9D:7B"]
+    payload = [{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": pkg,
+            "sha256_cert_fingerprints": fps,
+        },
+    }]
+    return json.dumps(payload).encode("utf-8")
 def load_manifest_bytes() -> bytes:
     if os.path.isfile(MANIFEST_FILE):
         try:
