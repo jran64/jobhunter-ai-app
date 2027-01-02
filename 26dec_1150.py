@@ -3609,7 +3609,10 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", 'attachment; filename="applied_jobs_tracker.xlsx"')
             self.send_header("Content-Length", str(len(xlsx_bytes)))
             self.end_headers()
-            self.wfile.write(xlsx_bytes)
+            try:
+                self.wfile.write(xlsx_bytes)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             return
         port = self.server.server_address[1]
         self._send_html(DASHBOARD_HTML.replace("__MOBILE_URL__", html.escape(f"http://{get_lan_ip()}:{port}")))
