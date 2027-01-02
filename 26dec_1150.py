@@ -191,7 +191,7 @@ def build_pro_preview_html(feature_name: str, summary: str) -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{html.escape(feature_name)} (Pro Preview) — JobHunter AI</title>
+  <title>{html.escape(feature_name)} (Pro Preview) &#8212; JobHunter AI</title>
   <style>
     body {{ font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 32px 16px; display: grid; place-items: center; min-height: 100vh; }}
     .card {{ max-width: 640px; background: #1e293b; border: 2px solid #f7c64b; border-radius: 16px; padding: 28px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }}

@@ -9,3 +9,6 @@ dist/
 *.spec
 release_package/
 *.zip
+26dec_1150.py.bak
+restore_and_pro_patch.py
+patch_tracker_and_ui.ps1
