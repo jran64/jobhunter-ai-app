@@ -3571,11 +3571,7 @@ class JobHunterHandler(BaseHTTPRequestHandler):
                     "fetch_done": APP_STATE["fetch_done"], "fetch_total": APP_STATE["fetch_total"],
                     "fetch_current": APP_STATE["fetch_current"],
                 }
-            return self._send_json(payload)
-        port = self.server.server_address[1]
-        self._send_html(DASHBOARD_HTML.replace("__MOBILE_URL__", html.escape(f"http://{get_lan_ip()}:{port}")))
-
-        if path == "/api/open-excel":
+           if path == "/api/open-excel":
             xlsx_bytes = None
             for cand in (
                 os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx"),
@@ -3615,6 +3611,8 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(xlsx_bytes)
             return
+        port = self.server.server_address[1]
+        self._send_html(DASHBOARD_HTML.replace("__MOBILE_URL__", html.escape(f"http://{get_lan_ip()}:{port}")))
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
