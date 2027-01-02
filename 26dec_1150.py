@@ -3099,6 +3099,16 @@ document.getElementById("posterCalendarBtn").onclick = e => { if (isProPreviewMo
 document.getElementById("openProfileModalBtn").onclick = () => { populateProfileModalInputs(); document.getElementById("profileModal").classList.add("open"); };
 document.getElementById("posterExcelCta").onclick = async () => {
   try {
+    const isLocalHost = ["127.0.0.1", "localhost"].includes(window.location.hostname);
+    if (!isLocalHost) {
+      const a = document.createElement("a");
+      a.href = "/api/open-excel";
+      a.download = "applied_jobs_tracker.xlsx";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
     const res = await fetch("/api/open-excel", { method: "POST", body: "{}" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
@@ -3564,6 +3574,47 @@ class JobHunterHandler(BaseHTTPRequestHandler):
             return self._send_json(payload)
         port = self.server.server_address[1]
         self._send_html(DASHBOARD_HTML.replace("__MOBILE_URL__", html.escape(f"http://{get_lan_ip()}:{port}")))
+
+        if path == "/api/open-excel":
+            xlsx_bytes = None
+            for cand in (
+                os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx"),
+                os.path.join(APP_DIR, "applied_jobs_tracker.xlsx"),
+            ):
+                if os.path.isfile(cand):
+                    xlsx_bytes = Path(cand).read_bytes()
+                    break
+            if xlsx_bytes is None:
+                try:
+                    schedule_excel_update()
+                except Exception:
+                    pass
+                for cand in (
+                    os.path.join(DATA_DIR, "applied_jobs_tracker.xlsx"),
+                    os.path.join(APP_DIR, "applied_jobs_tracker.xlsx"),
+                ):
+                    if os.path.isfile(cand):
+                        xlsx_bytes = Path(cand).read_bytes()
+                        break
+            if xlsx_bytes is None:
+                try:
+                    import io, openpyxl
+                    wb = openpyxl.Workbook()
+                    ws = wb.active
+                    ws.title = "Applied Jobs"
+                    ws.append(["Role", "Company", "Platform", "ATS Score", "Status"])
+                    buf = io.BytesIO()
+                    wb.save(buf)
+                    xlsx_bytes = buf.getvalue()
+                except Exception:
+                    return self._send_json({"ok": False, "error": "Tracker workbook not generated yet."}, status=404)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_header("Content-Disposition", 'attachment; filename="applied_jobs_tracker.xlsx"')
+            self.send_header("Content-Length", str(len(xlsx_bytes)))
+            self.end_headers()
+            self.wfile.write(xlsx_bytes)
+            return
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
